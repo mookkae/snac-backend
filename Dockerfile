@@ -1,4 +1,4 @@
-FROM openjdk:17-alpine AS build
+FROM eclipse-temurin:17.0.21.1_2-jdk AS build
 WORKDIR /workspace/app
 
 COPY gradlew build.gradle settings.gradle ./
@@ -9,7 +9,7 @@ RUN chmod +x ./gradlew
 
 RUN ./gradlew build -x test
 
-FROM openjdk:17-alpine
+FROM eclipse-temurin:17.0.21.1_2-jre
 ENV TZ=Asia/Seoul
 COPY --from=build /workspace/app/build/libs/*.jar snac-server.jar
 ENTRYPOINT ["java","-jar","/snac-server.jar"]
