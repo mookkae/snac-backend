@@ -19,7 +19,11 @@ import static com.ureca.snac.common.BaseCode.INVALID_INPUT;
 import static com.ureca.snac.common.BaseCode.PAYMENT_INTERNAL_ERROR;
 
 @Entity
-@Table(name = "payment")
+@Table(name = "payment",
+        indexes = {
+                // 대사 대상 조회 (status in, updated_at 오래된 순)
+                @Index(name = "idx_payment_status_updated", columnList = "status, updated_at")
+        })
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @AllArgsConstructor(access = AccessLevel.PRIVATE)

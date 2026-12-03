@@ -104,6 +104,12 @@ public class PaymentInternalService {
         return paymentRepository.claimForReconciliation(paymentId, LocalDateTime.now(clock)) == 1;
     }
 
+    /** 대사가 건너뛴 결제를 다음 대사의 줄 맨 뒤로 */
+    @Transactional
+    public void deferReconciliation(Long paymentId, PaymentStatus status) {
+        paymentRepository.touchUpdatedAtIfStatus(paymentId, status, LocalDateTime.now(clock));
+    }
+
     /** 대사 전용 로컬 취소 (PENDING·RECONCILING). false면 이미 처리된 건 */
     @Transactional
     public boolean cancelPendingPayment(Long paymentId, String cancelReason) {

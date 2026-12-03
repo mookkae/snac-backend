@@ -6,6 +6,7 @@ import com.ureca.snac.payment.entity.PaymentMethod;
 import com.ureca.snac.payment.entity.PaymentStatus;
 import com.ureca.snac.support.TestReflectionUtils;
 
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 
 // Payment 테스트 Fixture
@@ -42,6 +43,7 @@ public class PaymentFixture {
         private PaymentMethod method;
         private String paymentKey;
         private OffsetDateTime paidAt;
+        private LocalDateTime createdAt;
 
         public PaymentBuilder id(Long id) {
             this.id = id;
@@ -83,6 +85,11 @@ public class PaymentFixture {
             return this;
         }
 
+        public PaymentBuilder createdAt(LocalDateTime createdAt) {
+            this.createdAt = createdAt;
+            return this;
+        }
+
         public Payment build() {
             if (member == null) {
                 member = MemberFixture.createMember(1L);
@@ -104,6 +111,9 @@ public class PaymentFixture {
             }
             if (paidAt != null) {
                 TestReflectionUtils.setField(payment, "paidAt", paidAt);
+            }
+            if (createdAt != null) {
+                TestReflectionUtils.setField(payment, "createdAt", createdAt);
             }
 
             return payment;

@@ -15,7 +15,10 @@ import com.ureca.snac.payment.service.PaymentAlertNotifier;
 import com.ureca.snac.payment.service.PaymentInternalService;
 import com.ureca.snac.support.fixture.MemberFixture;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import com.ureca.snac.support.fixture.PaymentFixture;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -47,12 +50,15 @@ class PaymentReconciliationOrchestratorTest {
 
     private final Member member = MemberFixture.createMember(1L);
 
+    private final Clock clock = Clock.system(ZoneId.of("Asia/Seoul"));
+
     @BeforeEach
     void setUp() {
         orchestrator = new PaymentReconciliationOrchestrator(
                 paymentGatewayPort,
                 paymentInternalService,
-                paymentAlertNotifier
+                paymentAlertNotifier,
+                clock
         );
     }
 
@@ -115,13 +121,16 @@ class PaymentReconciliationOrchestratorTest {
 
             orchestrator.reconcile(payment);
 
-            verifyNoInteractions(paymentInternalService, paymentAlertNotifier);
+            verify(paymentInternalService, never()).cancelPendingPayment(anyLong(), anyString());
+            verifyNoInteractions(paymentAlertNotifier);
         }
 
         @Test
-        @DisplayName("토스 조회 PaymentNotFoundException(기록 없음) -> 로컬만 취소")
+        @DisplayName("토스 조회 PaymentNotFoundException(기록 없음) + 결제 유효 시간 지남 -> 로컬만 취소")
         void shouldCancelLocallyWhenTossNotFound() {
-            Payment payment = createPending(5L, "order_5");
+            Payment payment = PaymentFixture.builder()
+                    .id(5L).member(member).orderId("order_5").status(PaymentStatus.PENDING)
+                    .createdAt(LocalDateTime.now(clock).minusMinutes(31)).build();
             given(paymentGatewayPort.inquirePaymentByOrderId("order_5"))
                     .willThrow(new PaymentNotFoundException());
 
@@ -223,7 +232,8 @@ class PaymentReconciliationOrchestratorTest {
 
             orchestrator.reconcile(payment);
 
-            verifyNoInteractions(paymentInternalService, paymentAlertNotifier);
+            verify(paymentInternalService, never()).cancelPendingPayment(anyLong(), anyString());
+            verifyNoInteractions(paymentAlertNotifier);
         }
     }
 
