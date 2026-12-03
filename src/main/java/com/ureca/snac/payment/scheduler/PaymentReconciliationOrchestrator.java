@@ -30,7 +30,7 @@ import java.time.LocalDateTime;
 public class PaymentReconciliationOrchestrator {
 
     // 토스 결제 유효 시간. 이 안에서는 사용자가 아직 결제창에 있을 수 있음
-    private static final long TOSS_PAYMENT_VALID_MINUTES = 30;
+    public static final long TOSS_PAYMENT_VALID_MINUTES = 30;
 
     private final PaymentGatewayPort paymentGatewayPort;
     private final PaymentInternalService paymentInternalService;
