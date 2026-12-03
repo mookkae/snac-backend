@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * 스케줄 스레드는 브로커 호출에 묶일 수 있어 쓰지 않고, 전용 스레드가 생성 시각만 갱신한다
- * 시계는 createdAt을 찍는 JPA 감사와 같은 JVM 기본 시간대를 쓴다. Clock 빈(Asia/Seoul 고정)을 쓰면 컨테이너 시간대에 따라 어긋난다
+ * 시계는 createdAt을 찍는 JPA 감사와 같은 JVM 기본 시간대를 쓴다
  */
 @Slf4j
 @Component

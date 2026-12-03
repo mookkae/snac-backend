@@ -264,6 +264,9 @@ reconciliation:
     cron: ${RECONCILIATION_CRON}
     stale-threshold-minutes: ${RECONCILIATION_STALE_THRESHOLD}
     batch-size: ${RECONCILIATION_BATCH_SIZE}
+  unresolved-age:
+    # 미확정 결제 나이 지표 갱신 주기. Prometheus 수집 주기(5초)와 같다
+    refresh-ms: 5000
 
 retry:
   toss:
