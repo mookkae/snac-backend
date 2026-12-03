@@ -13,14 +13,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 
-/**
- * 결제 대사 스케줄러
- * <p>
- * JVM 크래시 등으로 토스에서는 승인됐지만 로컬 DB에 반영되지 않은
- * PENDING 결제를 감지하고 자동 취소 처리
- * <p>
- * 안전 전략: 사용자에게 실패 응답이 갔으므로 승인 완료 대신 자동 환불 처리
- */
+/** 결제 대사 스케줄러 — 오래 멈춘 결제를 토스 상태와 맞춘다 */
 @Slf4j
 @Component
 public class PaymentReconciliationScheduler {

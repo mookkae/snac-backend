@@ -1,14 +1,14 @@
 package com.ureca.snac.payment.scheduler;
 
 import com.ureca.snac.common.exception.ExternalApiException;
-import com.ureca.snac.payment.port.out.PaymentGatewayPort;
-import com.ureca.snac.payment.port.out.dto.PaymentInquiryResult;
 import com.ureca.snac.payment.entity.Payment;
 import com.ureca.snac.payment.entity.PaymentStatus;
 import com.ureca.snac.payment.exception.AlreadyCanceledPaymentException;
-import com.ureca.snac.payment.port.out.exception.GatewayTransientException;
-import com.ureca.snac.payment.port.out.exception.GatewayNotCancelableException;
 import com.ureca.snac.payment.exception.PaymentNotFoundException;
+import com.ureca.snac.payment.port.out.PaymentGatewayPort;
+import com.ureca.snac.payment.port.out.dto.PaymentInquiryResult;
+import com.ureca.snac.payment.port.out.exception.GatewayNotCancelableException;
+import com.ureca.snac.payment.port.out.exception.GatewayTransientException;
 import com.ureca.snac.payment.service.PaymentAlertNotifier;
 import com.ureca.snac.payment.service.PaymentInternalService;
 import lombok.RequiredArgsConstructor;
@@ -87,9 +87,7 @@ public class PaymentReconciliationOrchestrator {
             log.warn("[대사] 토스 조회 일시적 오류, 다음 주기에 재시도. orderId: {}", orderId);
             return;
         } catch (ExternalApiException e) {
-            // CANCEL_REQUESTED = 이미 Toss 승인 완료(SUCCESS)된 결제 → 분류 불가 오류는
-            // Toss 실제 상태 불확실 → completeCancellation 호출 시 환불 없이 frozen 머니 소각 위험
-            // Fail-Safe: frozen 유지, 다음 주기 재시도 + 알림
+            // 상태 불확실 — 동결 유지, 다음 주기 재시도 + 알림
             log.error("[대사] 토스 조회 분류 불가 오류. CANCEL_REQUESTED frozen 유지. orderId: {}, error: {}",
                     orderId, e.getMessage());
             paymentAlertNotifier.alertReconciliationCancelFailed(
