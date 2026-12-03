@@ -56,7 +56,7 @@ public class PaymentReconciliationOrchestrator {
         try {
             inquiryResult = paymentGatewayPort.inquirePaymentByOrderId(orderId);
         } catch (GatewayTransientException e) {
-            log.warn("[대사] 토스 조회 일시적 오류, 다음 주기에 재시도. orderId: {}", orderId);
+            log.warn("[대사] PENDING 토스 조회 일시적 오류, 다음 주기에 재시도. orderId: {}", orderId);
             defer(payment);
             return;
         } catch (PaymentNotFoundException e) {
@@ -110,7 +110,7 @@ public class PaymentReconciliationOrchestrator {
         try {
             inquiryResult = paymentGatewayPort.inquirePaymentByOrderId(orderId);
         } catch (GatewayTransientException e) {
-            log.warn("[대사] 토스 조회 일시적 오류, 다음 주기에 재시도. orderId: {}", orderId);
+            log.warn("[대사] CANCEL_REQUESTED 토스 조회 일시적 오류, 다음 주기에 재시도. orderId: {}", orderId);
             return;
         } catch (ExternalApiException e) {
             // 상태 불확실 — 동결 유지, 다음 주기 재시도 + 알림
@@ -126,7 +126,7 @@ public class PaymentReconciliationOrchestrator {
             try {
                 paymentGatewayPort.cancelPayment(paymentKey, cancelReason);
             } catch (GatewayTransientException e) {
-                log.warn("[대사] 토스 취소 일시적 오류, 다음 주기에 재시도. paymentKey: {}", paymentKey);
+                log.warn("[대사] CANCEL_REQUESTED 토스 취소 일시적 오류, 다음 주기에 재시도. paymentKey: {}", paymentKey);
                 return;
             } catch (AlreadyCanceledPaymentException e) {
                 // Toss가 이미 취소 완료 (race condition) → fall-through, 로컬 취소 완료 처리
@@ -215,7 +215,7 @@ public class PaymentReconciliationOrchestrator {
         try {
             paymentGatewayPort.cancelPayment(paymentKey, cancelReason);
         } catch (GatewayTransientException e) {
-            log.warn("[대사] 토스 취소 일시적 오류, 다음 주기에 재시도. paymentKey: {}", paymentKey);
+            log.warn("[대사] RECONCILING 토스 취소 일시적 오류, 다음 주기에 재시도. paymentKey: {}", paymentKey);
             return;
         } catch (AlreadyCanceledPaymentException e) {
             // Toss가 이미 취소 완료 → fall-through, 로컬 취소 진행
