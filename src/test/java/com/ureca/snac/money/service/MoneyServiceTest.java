@@ -9,6 +9,7 @@ import com.ureca.snac.money.dto.MoneyRechargePreparedResponse;
 import com.ureca.snac.money.dto.MoneyRechargeRequest;
 import com.ureca.snac.money.dto.MoneyRechargeSuccessResponse;
 import com.ureca.snac.payment.entity.Payment;
+import com.ureca.snac.payment.entity.PaymentStatus;
 import com.ureca.snac.payment.event.alert.AutoCancelFailureEvent;
 import com.ureca.snac.payment.exception.AlreadyCanceledPaymentException;
 import com.ureca.snac.payment.exception.PaymentAlreadySuccessException;
@@ -18,6 +19,7 @@ import com.ureca.snac.payment.port.out.dto.PaymentCancelResult;
 import com.ureca.snac.payment.port.out.dto.PaymentConfirmResult;
 import com.ureca.snac.payment.port.out.dto.PaymentInquiryResult;
 import com.ureca.snac.payment.port.out.exception.GatewayTransientException;
+import com.ureca.snac.payment.service.PaymentInternalService;
 import com.ureca.snac.payment.service.PaymentService;
 import com.ureca.snac.support.fixture.MemberFixture;
 import com.ureca.snac.support.fixture.PaymentFixture;
@@ -57,6 +59,9 @@ class MoneyServiceTest {
     private PaymentService paymentService;
 
     @Mock
+    private PaymentInternalService paymentInternalService;
+
+    @Mock
     private PaymentGatewayPort paymentGatewayPort;
 
     @Mock
@@ -81,7 +86,7 @@ class MoneyServiceTest {
     void setUp() {
         meterRegistry = new SimpleMeterRegistry();
         moneyService = new MoneyServiceImpl(
-                paymentService, paymentGatewayPort,
+                paymentService, paymentInternalService, paymentGatewayPort,
                 moneyDepositorRetryFacade, eventPublisher, meterRegistry, memberRepository
         );
         member = MemberFixture.createMember(1L);
@@ -285,33 +290,6 @@ class MoneyServiceTest {
         class AutoCancelTest {
 
             @Test
-            @DisplayName("정상 : 내부 DB 실패 시 Auto-Cancel 호출")
-            void processRechargeSuccess_DBFailure_CallsAutoCancel() {
-                // given
-                // given
-                given(paymentService.findAndValidateForConfirmation(ORDER_ID, AMOUNT, member.getId()))
-                        .willReturn(pendingPayment);
-                given(paymentGatewayPort.confirmPayment(PAYMENT_KEY, ORDER_ID, AMOUNT))
-                        .willReturn(confirmResult);
-                given(paymentGatewayPort.cancelPayment(anyString(), anyString()))
-                        .willReturn(cancelResult);
-
-                // DB 저장 실패 런타임 예외
-                RuntimeException dbException = new RuntimeException("DB Connection Failed");
-                doThrow(dbException).when(moneyDepositorRetryFacade)
-                        .deposit(anyLong(), anyLong(), any(PaymentConfirmResult.class));
-
-                // when, then
-                assertThatThrownBy(() ->
-                        moneyService.processRechargeSuccess(PAYMENT_KEY, ORDER_ID, AMOUNT, member.getEmail())
-                ).isInstanceOf(Exception.class);
-
-                // Auto-Cancel 호출 확인 (Toss 승인 성공 후 DB 실패 -> 자동 취소)
-                verify(paymentGatewayPort, times(1))
-                        .cancelPayment(eq(PAYMENT_KEY), anyString());
-            }
-
-            @Test
             @DisplayName("Auto-Cancel 불필요 : Toss 승인 실패(카드 오류) 시")
             void shouldNotCancelWhenConfirmPaymentFails_InvalidCard() {
                 // given: Toss에서 카드 오류로 승인 거절
@@ -350,26 +328,6 @@ class MoneyServiceTest {
             }
 
             @Test
-            @DisplayName("예외 : deposit에서 CANCELED 상태 감지 -> Auto-Cancel 호출")
-            void processRechargeSuccess_WhenCanceled_ShouldTriggerAutoCancel() {
-                // given: Toss 승인 성공, deposit에서 CANCELED 상태로 AlreadyCanceledPaymentException 발생
-                // given
-                given(paymentService.findAndValidateForConfirmation(ORDER_ID, AMOUNT, member.getId()))
-                        .willReturn(pendingPayment);
-                given(paymentGatewayPort.confirmPayment(PAYMENT_KEY, ORDER_ID, AMOUNT))
-                        .willReturn(confirmResult);
-                doThrow(new AlreadyCanceledPaymentException())
-                        .when(moneyDepositorRetryFacade).deposit(any(), any(), any());
-
-                // when & then: InternalServerException 발생 + Toss Auto-Cancel 호출
-                assertThatThrownBy(() ->
-                        moneyService.processRechargeSuccess(PAYMENT_KEY, ORDER_ID, AMOUNT, member.getEmail())
-                ).isInstanceOf(InternalServerException.class);
-
-                verify(paymentGatewayPort, times(1)).cancelPayment(eq(PAYMENT_KEY), anyString());
-            }
-
-            @Test
             @DisplayName("대사 스케줄러 경쟁 조건 : deposit CANCELED + Toss 이미 취소 -> Critical Alert 미발행")
             void processRechargeSuccess_WhenDepositCanceledAndTossAlreadyCanceled_NoAlert() {
                 // given: Toss 승인 성공, deposit에서 CANCELED 감지 (대사 스케줄러가 먼저 처리),
@@ -381,6 +339,7 @@ class MoneyServiceTest {
                         .willReturn(confirmResult);
                 doThrow(new AlreadyCanceledPaymentException())
                         .when(moneyDepositorRetryFacade).deposit(any(), any(), any());
+                given(paymentInternalService.findStatus(1L)).willReturn(PaymentStatus.CANCELED);
                 given(paymentGatewayPort.cancelPayment(anyString(), anyString()))
                         .willThrow(new AlreadyCanceledPaymentException());
 
@@ -402,6 +361,8 @@ class MoneyServiceTest {
                         .willReturn(pendingPayment);
                 given(paymentGatewayPort.confirmPayment(PAYMENT_KEY, ORDER_ID, AMOUNT))
                         .willReturn(confirmResult);
+
+                given(paymentInternalService.claimForReconciliation(1L)).willReturn(true);
 
                 // DB 저장 실패
                 doThrow(new RuntimeException("DB Connection Failed"))

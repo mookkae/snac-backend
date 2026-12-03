@@ -8,11 +8,13 @@ import com.ureca.snac.money.dto.MoneyRechargePreparedResponse;
 import com.ureca.snac.money.dto.MoneyRechargeRequest;
 import com.ureca.snac.money.dto.MoneyRechargeSuccessResponse;
 import com.ureca.snac.payment.entity.Payment;
+import com.ureca.snac.payment.entity.PaymentStatus;
 import com.ureca.snac.payment.event.alert.AutoCancelFailureEvent;
 import com.ureca.snac.payment.exception.AlreadyCanceledPaymentException;
 import com.ureca.snac.payment.exception.PaymentAlreadySuccessException;
 import com.ureca.snac.payment.port.out.PaymentGatewayPort;
 import com.ureca.snac.payment.port.out.dto.PaymentConfirmResult;
+import com.ureca.snac.payment.service.PaymentInternalService;
 import com.ureca.snac.payment.service.PaymentService;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -27,7 +29,7 @@ import static com.ureca.snac.common.BaseCode.PAYMENT_INTERNAL_ERROR;
 /**
  * 머니 충전 서비스 Fail-Fast
  * Toss 승인 실패 -> 예외 전파 (출금 안됨, 취소 필요 없음)
- * Toss 승인 성공 + DB 실패 -> Auto-Cancel 시도 (출금 됨, 반드시 취소 필요)
+ * Toss 승인 성공 + DB 실패 -> 머니가 안 들어간 게 확인될 때만 Auto-Cancel
  * Auto-Cancel 마저 실패 -> Slack 알림 (수동 복구 필요)
  */
 @Slf4j
@@ -36,6 +38,7 @@ import static com.ureca.snac.common.BaseCode.PAYMENT_INTERNAL_ERROR;
 public class MoneyServiceImpl implements MoneyService {
 
     private final PaymentService paymentService;
+    private final PaymentInternalService paymentInternalService;
     private final PaymentGatewayPort paymentGatewayPort;
     private final MoneyDepositorRetryFacade moneyDepositorRetryFacade;
     private final ApplicationEventPublisher eventPublisher;
@@ -110,7 +113,7 @@ public class MoneyServiceImpl implements MoneyService {
             }
 
             // 3. 여기 도달 = Toss 승인 완료 (돈 빠짐!)
-            // 이제부터 실패하면 반드시 Auto-Cancel 필요
+            // 이제부터 실패하면 머니가 안 들어간 게 확인될 때만 Auto-Cancel
             try {
                 // DB 저장 시도
                 moneyDepositorRetryFacade.deposit(payment.getId(), memberId, confirmResult);
@@ -122,7 +125,17 @@ public class MoneyServiceImpl implements MoneyService {
                 // Toss 성공 -> 우리 DB 실패 Auto-Cancel
                 log.error("[결제 누락 위험] Toss 승인 완료 but DB 실패. Auto-Cancel 시도. orderId: {}", orderId);
 
-                autoCancelAfterConfirmSuccess(payment, confirmResult.paymentKey(), memberId, e);
+                boolean claimed = claimForRefund(payment.getId(), orderId);
+                PaymentStatus paymentStatus = claimed ? PaymentStatus.RECONCILING : currentStatus(payment.getId());
+                if (paymentStatus == PaymentStatus.SUCCESS) {
+                    // 커밋은 반영됐는데 응답만 잃음
+                    log.info("[머니 충전 처리] 입금 반영 확인. 환불하지 않고 성공 응답. orderId: {}", orderId);
+                    return MoneyRechargeSuccessResponse.of(orderId, paymentKey, amount);
+                }
+                // 차지했거나 이미 취소돼 머니가 없을 때만 환불. 대사가 잡은 RECONCILING은 대사가 끝낸다
+                if (claimed || paymentStatus == PaymentStatus.CANCELED) {
+                    autoCancelAfterConfirmSuccess(payment, confirmResult.paymentKey(), memberId, e);
+                }
                 throw new InternalServerException(PAYMENT_INTERNAL_ERROR);
             }
             log.info("[머니 충전 처리 완료] 모든 프로세스 종료");
@@ -137,6 +150,25 @@ public class MoneyServiceImpl implements MoneyService {
                     .tag("status", status)
                     .register(meterRegistry)
                     .increment();
+        }
+    }
+
+    // DB 오류면 false: 환불하지 않는다
+    private boolean claimForRefund(Long paymentId, String orderId) {
+        try {
+            return paymentInternalService.claimForReconciliation(paymentId);
+        } catch (Exception e) {
+            log.error("[머니 충전 처리] 환불 대상 차지 실패. 대사에 맡김. orderId: {}, error: {}", orderId, e.getMessage());
+            return false;
+        }
+    }
+
+    // 읽지 못하면 null: 환불하지 않는다
+    private PaymentStatus currentStatus(Long paymentId) {
+        try {
+            return paymentInternalService.findStatus(paymentId);
+        } catch (Exception e) {
+            return null;
         }
     }
 
