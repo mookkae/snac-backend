@@ -35,7 +35,7 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     Optional<Payment> findByIdForUpdate(@Param("id") Long id);
 
     /** 오래 멈춘 결제 조회 — updatedAt = 마지막으로 다룬 시각, 오래된 것부터 */
-    @Query("select p from Payment p join fetch p.member where p.status in :statuses and p.updatedAt < :threshold "
+    @Query("select p from Payment p where p.status in :statuses and p.updatedAt < :threshold "
             + "order by p.updatedAt")
     List<Payment> findStalePayments(@Param("statuses") List<PaymentStatus> statuses,
                                     @Param("threshold") LocalDateTime threshold,
