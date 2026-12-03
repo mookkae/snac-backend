@@ -19,15 +19,9 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.LocalDateTime;
 
-/**
- * 결제 취소 관련 DB 상태 변경을 담당하는 내부 서비스
- * <p>
- * 일반 취소 흐름(prepareForCancellation → processCancellationInDB),
- * 대사 스케줄러 복구 흐름(cancelPendingPayment, completeCancellationForReconciliation),
- * 보상 흐름(compensateCancellationFailure → processCompensation) 세 경로의
- * 트랜잭션 경계를 단일 지점에서 관리한다.
- */
+/** 결제 취소·대사·보상의 DB 상태 변경과 트랜잭션 경계 */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -104,18 +98,19 @@ public class PaymentInternalService {
         finalizeCancellation(paymentId, cancelReason);
     }
 
-    /**
-     * PENDING 결제 로컬 취소 (대사 전용)
-     * wallet 조작 없음 — PENDING은 frozen 상태가 아님
-     *
-     * @return true: 취소 처리됨, false: 이미 처리된 건 (no-op)
-     */
+    /** 대사 차지 (PENDING -> RECONCILING). false면 승인 요청이 먼저 확정함 */
+    @Transactional
+    public boolean claimForReconciliation(Long paymentId) {
+        return paymentRepository.claimForReconciliation(paymentId, LocalDateTime.now(clock)) == 1;
+    }
+
+    /** 대사 전용 로컬 취소 (PENDING·RECONCILING). false면 이미 처리된 건 */
     @Transactional
     public boolean cancelPendingPayment(Long paymentId, String cancelReason) {
         Payment payment = paymentRepository.findByIdForUpdate(paymentId)
                 .orElseThrow(PaymentNotFoundException::new);
 
-        if (payment.getStatus() != PaymentStatus.PENDING) {
+        if (payment.getStatus() != PaymentStatus.PENDING && payment.getStatus() != PaymentStatus.RECONCILING) {
             log.info("[대사] 이미 처리된 결제 건 스킵. paymentId: {}, status: {}", paymentId, payment.getStatus());
             return false;
         }
@@ -142,19 +137,9 @@ public class PaymentInternalService {
     }
 
     /**
-     * 결제 취소 DB 처리 실패 시 보상 처리
-     *
-     * <p>REQUIRES_NEW: Outbox 커밋은 outer 트랜잭션 롤백과 반드시 독립되어야 한다.
-     * 현재 호출 경로(cancelPayment)에는 outer 트랜잭션이 없어 REQUIRED와 동일하게 동작하지만,
-     * 향후 트랜잭션 컨텍스트에서 호출되는 경우를 대비한 계약 선언이다.
-     *
-     * <p>Payment는 CANCEL_REQUESTED로 유지 — 대사 스케줄러 시야에서 살아있음.
-     * Outbox 이벤트만 발행 → 리스너가 취소 완결(Payment + Wallet + AssetHistory)을 원자적으로 수행.
-     * Outbox 전달 영구 실패(DLQ) 시에도 대사 스케줄러가 자동 복구 — 수동 개입 불필요.
-     *
-     * <p>{@code payment}는 detached 엔티티다. id/amount/orderId/paymentKey 스칼라 필드만 접근하므로
-     * LazyInitializationException 위험 없다.
-     * {@code memberId}는 {@code payment.getMember()}를 통한 lazy 접근을 피하기 위해 분리하여 전달한다.
+     * 취소 DB 처리 실패 시 보상 이벤트 발행
+     * REQUIRES_NEW: 바깥 롤백과 독립
+     * CANCEL_REQUESTED로 남아 이벤트가 실패해도 대사가 복구
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void compensateCancellationFailure(Payment payment, Long memberId,

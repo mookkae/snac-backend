@@ -103,7 +103,6 @@ public class Payment extends BaseTimeEntity {
         this.status = PaymentStatus.CANCELED;
     }
 
-    // 유효성 검증 메소드
     public void validateForConfirmation(Long memberId, Long amount) {
         // CANCEL_REQUESTED: 취소 진행 중 — 확정 불가. "이미 취소된 결제"와 구분
         validateNotTerminated();
@@ -117,7 +116,7 @@ public class Payment extends BaseTimeEntity {
 
     public void validateForCancellation(Long memberId, Clock clock) {
         switch (this.status) {
-            case CANCEL_REQUESTED -> throw new PaymentCancellationInProgressException();
+            case CANCEL_REQUESTED, RECONCILING -> throw new PaymentCancellationInProgressException();
             case CANCELED         -> throw new AlreadyCanceledPaymentException();
             case PENDING          -> throw new PaymentNotCancellableException();
             case SUCCESS          -> { /* 정상 취소 가능 상태 — 아래 검증 계속 */ }
@@ -159,17 +158,16 @@ public class Payment extends BaseTimeEntity {
         return this.method.isCancellationExpired(paidAtKst, nowKst);
     }
 
-    // 종료 상태(SUCCESS·CANCEL_REQUESTED·CANCELED) 진입 불가 검증
+    // 끝났거나 다른 쪽이 처리 중이면 확정 불가
     private void validateNotTerminated() {
         switch (this.status) {
             case SUCCESS          -> throw new PaymentAlreadySuccessException();
-            case CANCEL_REQUESTED -> throw new PaymentCancellationInProgressException();
+            case CANCEL_REQUESTED, RECONCILING -> throw new PaymentCancellationInProgressException();
             case CANCELED         -> throw new AlreadyCanceledPaymentException();
             case PENDING          -> { /* 정상 진입 가능 상태 */ }
         }
     }
 
-    // 소유주 검증
     private boolean isOwner(Long memberId) {
         if (this.member == null || memberId == null) {
             return false;

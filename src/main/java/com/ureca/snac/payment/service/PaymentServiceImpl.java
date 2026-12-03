@@ -22,6 +22,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.LocalDateTime;
 
 @Slf4j
 @Service
@@ -61,14 +62,11 @@ public class PaymentServiceImpl implements PaymentService {
             Payment payment = paymentRepository.findByPaymentKeyWithMember(paymentKey)
                     .orElseThrow(PaymentNotFoundException::new);
 
-            // 락 없는 사전 검증(fast-fail): 소유자·결제수단·기간을 빠르게 확인하여 불필요한 락 획득 방지
-            // 소유자·결제수단은 생성 후 불변이므로 stale 스냅샷이어도 안전
-            // 기간 정책은 prepareForCancellation에서 비관적 락 하에 재검증하여 최종 정합성 보장
+            // 락 없이 먼저 검증, 기간은 잠근 뒤 다시 확인
             payment.validateForCancellation(memberId, clock);
             log.info("[결제 취소] 검증 통과");
 
-            // 취소 준비: CANCEL_REQUESTED + 머니 동결 (단일 트랜잭션, 이중지불 취약 창 제거)
-            // freezeMoney가 비관적 락 안에서 잔액 검증 → TOCTOU 제거
+            // 동결로 취소 중 소비 차단
             try {
                 paymentInternalService.prepareForCancellation(payment.getId());
             } catch (InsufficientBalanceException e) {
@@ -82,15 +80,13 @@ public class PaymentServiceImpl implements PaymentService {
             try {
                 cancelResult = paymentGatewayPort.cancelPayment(paymentKey, reason);
             } catch (GatewayTransientException e) {
-                // Unknown 결과 (5xx, timeout): Toss 실제 취소 여부 모를 때 frozen + CANCEL_REQUESTED 유지, 대사 스케줄러에 위임
-                // 사용자에게는 "취소 처리 중" 응답 반환 — 예외 전파 시 "취소 실패" 오인 방지
+                // 결과 모름: 동결 유지, 대사에 맡김, 사용자에겐 처리 중
                 log.warn("[결제 취소] Toss Unknown 응답 (3회 재시도 소진). " +
                         "frozen + CANCEL_REQUESTED 유지. paymentId: {}", payment.getId());
                 status = "processing";
                 return PaymentCancelResponse.ofProcessing(paymentKey);
             } catch (GatewayNotCancelableException e) {
-                // 취소 불가 확정 (NOT_CANCELABLE_PAYMENT) -> frozen 즉시 해제 + Payment SUCCESS 복구
-                // Fail-Safe Closed 예외: 결과가 확정이므로 frozen 유지 불필요
+                // 취소 거절 확정: 동결 풀고 SUCCESS로
                 log.warn("[결제 취소] Toss 취소 거절 확정. frozen 해제 + SUCCESS 복구. paymentId: {}", payment.getId());
 
                 paymentInternalService.handleCancellationRejected(payment.getId());
@@ -98,8 +94,7 @@ public class PaymentServiceImpl implements PaymentService {
                         payment.getId(), payment.getOrderId(), payment.getAmount(), paymentKey, "직접 취소");
                 throw e;
             } catch (ExternalApiException e) {
-                // 분류되지 않은 외부 API 예외 = Unknown (네트워크 오류 등) -> Fail-Safe Closed: frozen 유지
-                // revert 금지: Toss가 실제로 취소했을 가능성 배제 불가라서 frozen + CANCEL_REQUESTED 유지, 대사 스케줄러에 위임
+                // 분류 안 된 오류도 결과 모름으로 취급
                 log.error("[결제 취소] 분류되지 않은 외부 API 예외. Fail-Safe: frozen + CANCEL_REQUESTED 유지. paymentId: {}", payment.getId(), e);
                 status = "processing";
                 return PaymentCancelResponse.ofProcessing(paymentKey);
@@ -183,6 +178,8 @@ public class PaymentServiceImpl implements PaymentService {
                 .orElseThrow(PaymentNotFoundException::new);
 
         payment.validateForConfirmation(memberId, amount);
+        // 승인 시작 시각을 남겨 대사가 처리 중인 결제를 고르지 않게
+        paymentRepository.touchUpdatedAt(payment.getId(), LocalDateTime.now(clock));
 
         log.info("[데이터 정합성 확인] 모든 검증 통과. 주문번호 : {}", orderId);
         return payment;

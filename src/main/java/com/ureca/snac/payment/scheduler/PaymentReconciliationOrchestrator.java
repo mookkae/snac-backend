@@ -1,14 +1,14 @@
 package com.ureca.snac.payment.scheduler;
 
 import com.ureca.snac.common.exception.ExternalApiException;
-import com.ureca.snac.payment.port.out.PaymentGatewayPort;
-import com.ureca.snac.payment.port.out.dto.PaymentInquiryResult;
 import com.ureca.snac.payment.entity.Payment;
 import com.ureca.snac.payment.entity.PaymentStatus;
 import com.ureca.snac.payment.exception.AlreadyCanceledPaymentException;
-import com.ureca.snac.payment.port.out.exception.GatewayTransientException;
-import com.ureca.snac.payment.port.out.exception.GatewayNotCancelableException;
 import com.ureca.snac.payment.exception.PaymentNotFoundException;
+import com.ureca.snac.payment.port.out.PaymentGatewayPort;
+import com.ureca.snac.payment.port.out.dto.PaymentInquiryResult;
+import com.ureca.snac.payment.port.out.exception.GatewayNotCancelableException;
+import com.ureca.snac.payment.port.out.exception.GatewayTransientException;
 import com.ureca.snac.payment.service.PaymentAlertNotifier;
 import com.ureca.snac.payment.service.PaymentInternalService;
 import lombok.RequiredArgsConstructor;
@@ -19,7 +19,7 @@ import org.springframework.stereotype.Component;
  * 결제 대사 오케스트레이터
  * <p>
  * 스케줄러로부터 위임받아 개별 결제의 상태를 토스와 대조하고 정합성을 복구한다.
- * PENDING, CANCEL_REQUESTED 두 경로의 복구 전략을 각각 담당한다.
+ * PENDING, RECONCILING, CANCEL_REQUESTED 경로의 복구 전략을 각각 담당한다.
  */
 @Slf4j
 @Component
@@ -33,6 +33,10 @@ public class PaymentReconciliationOrchestrator {
     public void reconcile(Payment payment) {
         if (payment.getStatus() == PaymentStatus.CANCEL_REQUESTED) {
             reconcileCancelRequested(payment);
+            return;
+        }
+        if (payment.getStatus() == PaymentStatus.RECONCILING) {
+            reconcileReconciling(payment);
             return;
         }
         reconcilePending(payment);
@@ -83,9 +87,7 @@ public class PaymentReconciliationOrchestrator {
             log.warn("[대사] 토스 조회 일시적 오류, 다음 주기에 재시도. orderId: {}", orderId);
             return;
         } catch (ExternalApiException e) {
-            // CANCEL_REQUESTED = 이미 Toss 승인 완료(SUCCESS)된 결제 → 분류 불가 오류는
-            // Toss 실제 상태 불확실 → completeCancellation 호출 시 환불 없이 frozen 머니 소각 위험
-            // Fail-Safe: frozen 유지, 다음 주기 재시도 + 알림
+            // 상태 불확실 — 동결 유지, 다음 주기 재시도 + 알림
             log.error("[대사] 토스 조회 분류 불가 오류. CANCEL_REQUESTED frozen 유지. orderId: {}, error: {}",
                     orderId, e.getMessage());
             paymentAlertNotifier.alertReconciliationCancelFailed(
@@ -142,7 +144,43 @@ public class PaymentReconciliationOrchestrator {
     }
 
     private void handleTossDonePayment(Payment payment, PaymentInquiryResult inquiryResult) {
-        String paymentKey = inquiryResult.paymentKey();
+        // 환불 전에 차지. 승인 요청이 먼저 확정했으면 물러남
+        if (!paymentInternalService.claimForReconciliation(payment.getId())) {
+            log.info("[대사] 승인 요청이 먼저 처리한 결제. 환불하지 않고 물러남. paymentId: {}", payment.getId());
+            return;
+        }
+        refundAndCancelLocally(payment, inquiryResult.paymentKey());
+    }
+
+    /** 차지했지만 마무리 못 한 결제를 토스 상태대로 마무리 */
+    private void reconcileReconciling(Payment payment) {
+        String orderId = payment.getOrderId();
+
+        PaymentInquiryResult inquiryResult;
+        try {
+            inquiryResult = paymentGatewayPort.inquirePaymentByOrderId(orderId);
+        } catch (GatewayTransientException e) {
+            log.warn("[대사] RECONCILING 토스 조회 일시적 오류, 다음 주기에 재시도. orderId: {}", orderId);
+            return;
+        } catch (PaymentNotFoundException | ExternalApiException e) {
+            // 다음 주기에 다시 조회
+            log.warn("[대사] RECONCILING 토스 조회 오류, 다음 주기 재시도. orderId: {}, error: {}",
+                    orderId, e.getMessage());
+            return;
+        }
+
+        if (inquiryResult.isDone()) {
+            refundAndCancelLocally(payment, inquiryResult.paymentKey());
+        } else if (inquiryResult.isCanceledOrFailed()) {
+            log.info("[대사] RECONCILING 결제가 토스에서 이미 취소됨. 로컬 취소 진행. orderId: {}", orderId);
+            paymentInternalService.cancelPendingPayment(payment.getId(),
+                    "대사: 토스 상태 " + inquiryResult.status() + " (orderId: " + orderId + ")");
+        } else {
+            log.warn("[대사] RECONCILING 결제 토스 비종료 상태({}). 스킵. orderId: {}", inquiryResult.status(), orderId);
+        }
+    }
+
+    private void refundAndCancelLocally(Payment payment, String paymentKey) {
         String cancelReason = "대사: JVM 크래시 후 미반영 결제 자동 환불 (orderId: " + payment.getOrderId() + ")";
 
         try {

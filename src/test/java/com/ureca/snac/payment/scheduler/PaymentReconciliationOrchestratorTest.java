@@ -67,6 +67,7 @@ class PaymentReconciliationOrchestratorTest {
             Payment payment = createPending(1L, "order_1");
             given(paymentGatewayPort.inquirePaymentByOrderId("order_1"))
                     .willReturn(tossResponse("pk_1", "order_1", "DONE"));
+            given(paymentInternalService.claimForReconciliation(1L)).willReturn(true);
             given(paymentInternalService.cancelPendingPayment(eq(1L), anyString())).willReturn(true);
 
             orchestrator.reconcile(payment);
@@ -82,6 +83,7 @@ class PaymentReconciliationOrchestratorTest {
             Payment payment = createPending(2L, "order_2");
             given(paymentGatewayPort.inquirePaymentByOrderId("order_2"))
                     .willReturn(tossResponse("pk_2", "order_2", "DONE"));
+            given(paymentInternalService.claimForReconciliation(2L)).willReturn(true);
             given(paymentInternalService.cancelPendingPayment(eq(2L), anyString()))
                     .willThrow(new RuntimeException("DB connection lost"));
 
@@ -135,6 +137,7 @@ class PaymentReconciliationOrchestratorTest {
             Payment payment = createPending(6L, "order_6");
             given(paymentGatewayPort.inquirePaymentByOrderId("order_6"))
                     .willReturn(tossResponse("pk_6", "order_6", "DONE"));
+            given(paymentInternalService.claimForReconciliation(6L)).willReturn(true);
             doThrow(new AlreadyCanceledPaymentException())
                     .when(paymentGatewayPort).cancelPayment(eq("pk_6"), anyString());
             given(paymentInternalService.cancelPendingPayment(eq(6L), anyString())).willReturn(true);
@@ -151,12 +154,14 @@ class PaymentReconciliationOrchestratorTest {
             Payment payment = createPending(7L, "order_7");
             given(paymentGatewayPort.inquirePaymentByOrderId("order_7"))
                     .willReturn(tossResponse("pk_7", "order_7", "DONE"));
+            given(paymentInternalService.claimForReconciliation(7L)).willReturn(true);
             doThrow(new GatewayTransientException(new RuntimeException("timeout")))
                     .when(paymentGatewayPort).cancelPayment(eq("pk_7"), anyString());
 
             orchestrator.reconcile(payment);
 
-            verifyNoInteractions(paymentInternalService, paymentAlertNotifier);
+            verify(paymentInternalService, never()).cancelPendingPayment(anyLong(), anyString());
+            verifyNoInteractions(paymentAlertNotifier);
         }
 
         @Test
@@ -165,6 +170,7 @@ class PaymentReconciliationOrchestratorTest {
             Payment payment = createPending(8L, "order_8");
             given(paymentGatewayPort.inquirePaymentByOrderId("order_8"))
                     .willReturn(tossResponse("pk_8", "order_8", "DONE"));
+            given(paymentInternalService.claimForReconciliation(8L)).willReturn(true);
             doThrow(new GatewayNotCancelableException())
                     .when(paymentGatewayPort).cancelPayment(eq("pk_8"), anyString());
 
@@ -172,7 +178,7 @@ class PaymentReconciliationOrchestratorTest {
 
             verify(paymentAlertNotifier).alertCancellationRejectedByGateway(
                     eq(8L), eq("order_8"), eq(payment.getAmount()), eq("pk_8"), eq("대사-PENDING"));
-            verifyNoInteractions(paymentInternalService);
+            verify(paymentInternalService, never()).cancelPendingPayment(anyLong(), anyString());
         }
 
         @Test
@@ -181,6 +187,7 @@ class PaymentReconciliationOrchestratorTest {
             Payment payment = createPending(9L, "order_9");
             given(paymentGatewayPort.inquirePaymentByOrderId("order_9"))
                     .willReturn(tossResponse("pk_9", "order_9", "DONE"));
+            given(paymentInternalService.claimForReconciliation(9L)).willReturn(true);
             doThrow(new ExternalApiException(PAYMENT_GATEWAY_API_ERROR, "UNKNOWN_ERROR"))
                     .when(paymentGatewayPort).cancelPayment(eq("pk_9"), anyString());
 
@@ -188,7 +195,23 @@ class PaymentReconciliationOrchestratorTest {
 
             verify(paymentAlertNotifier).alertReconciliationCancelFailed(
                     eq(9L), eq("order_9"), eq(payment.getAmount()), eq("pk_9"), anyString());
-            verifyNoInteractions(paymentInternalService);
+            verify(paymentInternalService, never()).cancelPendingPayment(anyLong(), anyString());
+        }
+
+        // 승인 요청이 먼저 확정했으면 환불하면 안 됨
+        @Test
+        @DisplayName("토스 DONE -> 차지 실패(승인 요청이 먼저 확정) -> 토스 취소 없이 물러남")
+        void shouldRetreatWithoutRefundWhenClaimFails() {
+            Payment payment = createPending(19L, "order_19");
+            given(paymentGatewayPort.inquirePaymentByOrderId("order_19"))
+                    .willReturn(tossResponse("pk_19", "order_19", "DONE"));
+            given(paymentInternalService.claimForReconciliation(19L)).willReturn(false);
+
+            orchestrator.reconcile(payment);
+
+            verify(paymentGatewayPort, never()).cancelPayment(anyString(), anyString());
+            verify(paymentInternalService, never()).cancelPendingPayment(anyLong(), anyString());
+            verifyNoInteractions(paymentAlertNotifier);
         }
 
         @Test
