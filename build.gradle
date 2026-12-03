@@ -108,6 +108,8 @@ dependencies {
 
 tasks.named('test') {
     useJUnitPlatform()
+    // 배포 이미지(Dockerfile TZ=Asia/Seoul)와 같은 시간대
+    jvmArgs '-Duser.timezone=Asia/Seoul'
 }
 
 jacoco {
