@@ -104,6 +104,11 @@ public class PaymentInternalService {
         return paymentRepository.claimForReconciliation(paymentId, LocalDateTime.now(clock)) == 1;
     }
 
+    @Transactional(readOnly = true)
+    public PaymentStatus findStatus(Long paymentId) {
+        return paymentRepository.findById(paymentId).orElseThrow(PaymentNotFoundException::new).getStatus();
+    }
+
     /** 대사가 건너뛴 결제를 다음 대사의 줄 맨 뒤로 */
     @Transactional
     public void deferReconciliation(Long paymentId, PaymentStatus status) {
