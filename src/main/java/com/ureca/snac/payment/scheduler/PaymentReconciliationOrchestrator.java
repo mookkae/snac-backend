@@ -15,6 +15,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
+
 /**
  * 결제 대사 오케스트레이터
  * <p>
@@ -26,9 +29,13 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class PaymentReconciliationOrchestrator {
 
+    // 토스 결제 유효 시간. 이 안에서는 사용자가 아직 결제창에 있을 수 있음
+    private static final long TOSS_PAYMENT_VALID_MINUTES = 30;
+
     private final PaymentGatewayPort paymentGatewayPort;
     private final PaymentInternalService paymentInternalService;
     private final PaymentAlertNotifier paymentAlertNotifier;
+    private final Clock clock;
 
     public void reconcile(Payment payment) {
         if (payment.getStatus() == PaymentStatus.CANCEL_REQUESTED) {
@@ -52,10 +59,7 @@ public class PaymentReconciliationOrchestrator {
             log.warn("[대사] 토스 조회 일시적 오류, 다음 주기에 재시도. orderId: {}", orderId);
             return;
         } catch (PaymentNotFoundException e) {
-            // 토스에 결제 기록 자체가 없음 — PENDING은 출금 전이므로 안전하게 로컬 취소
-            log.info("[대사] 토스에 결제 기록 없음. 로컬 취소 진행. orderId: {}", orderId);
-            paymentInternalService.cancelPendingPayment(payment.getId(),
-                    "대사: 토스 결제 기록 없음 (orderId: " + orderId + ")");
+            handleTossNotFound(payment);
             return;
         } catch (ExternalApiException e) {
             // 분류 불가 오류 — 토스 실제 상태 불확실, 다음 주기 재시도
@@ -73,6 +77,19 @@ public class PaymentReconciliationOrchestrator {
         } else {
             log.info("[대사] 토스 결제 진행 중 상태({}). 스킵. orderId: {}", inquiryResult.status(), orderId);
         }
+    }
+
+    /** 토스에 기록 없음: 결제 유효 시간이 지났을 때만 로컬 취소 (PENDING은 출금 전) */
+    private void handleTossNotFound(Payment payment) {
+        String orderId = payment.getOrderId();
+        LocalDateTime expiresAt = payment.getCreatedAt().plusMinutes(TOSS_PAYMENT_VALID_MINUTES);
+        if (LocalDateTime.now(clock).isBefore(expiresAt)) {
+            log.info("[대사] 토스에 결제 기록 없음. 결제 유효 시간 전이라 스킵. orderId: {}", orderId);
+            return;
+        }
+        log.info("[대사] 토스에 결제 기록 없음. 로컬 취소 진행. orderId: {}", orderId);
+        paymentInternalService.cancelPendingPayment(payment.getId(),
+                "대사: 토스 결제 기록 없음 (orderId: " + orderId + ")");
     }
 
     private void reconcileCancelRequested(Payment payment) {
