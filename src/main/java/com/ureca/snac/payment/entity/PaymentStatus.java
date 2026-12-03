@@ -5,7 +5,14 @@ public enum PaymentStatus {
     PENDING {
         @Override
         public boolean canTransitionTo(PaymentStatus next) {
-            return next == SUCCESS || next == CANCELED;
+            return next == SUCCESS || next == CANCELED || next == RECONCILING;
+        }
+    },
+    /** 대사가 환불하려고 차지함 — 승인 요청은 확정할 수 없음 */
+    RECONCILING {
+        @Override
+        public boolean canTransitionTo(PaymentStatus next) {
+            return next == CANCELED;
         }
     },
     /** 결제 성공 — 토스 승인 완료 + DB 반영 */
