@@ -121,7 +121,8 @@ class PaymentReconciliationOrchestratorTest {
 
             orchestrator.reconcile(payment);
 
-            verifyNoInteractions(paymentInternalService, paymentAlertNotifier);
+            verify(paymentInternalService, never()).cancelPendingPayment(anyLong(), anyString());
+            verifyNoInteractions(paymentAlertNotifier);
         }
 
         @Test
@@ -231,7 +232,8 @@ class PaymentReconciliationOrchestratorTest {
 
             orchestrator.reconcile(payment);
 
-            verifyNoInteractions(paymentInternalService, paymentAlertNotifier);
+            verify(paymentInternalService, never()).cancelPendingPayment(anyLong(), anyString());
+            verifyNoInteractions(paymentAlertNotifier);
         }
     }
 

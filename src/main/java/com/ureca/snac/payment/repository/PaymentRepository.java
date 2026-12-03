@@ -34,8 +34,9 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     @Query("select p from Payment p join fetch p.member where p.id = :id")
     Optional<Payment> findByIdForUpdate(@Param("id") Long id);
 
-    /** 오래 멈춘 결제 조회 — updatedAt = 마지막으로 다룬 시각 */
-    @Query("select p from Payment p join fetch p.member where p.status in :statuses and p.updatedAt < :threshold")
+    /** 오래 멈춘 결제 조회 — updatedAt = 마지막으로 다룬 시각, 오래된 것부터 */
+    @Query("select p from Payment p join fetch p.member where p.status in :statuses and p.updatedAt < :threshold "
+            + "order by p.updatedAt")
     List<Payment> findStalePayments(@Param("statuses") List<PaymentStatus> statuses,
                                     @Param("threshold") LocalDateTime threshold,
                                     Pageable pageable);
@@ -50,4 +51,10 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     @Modifying
     @Query("update Payment p set p.updatedAt = :now where p.id = :id")
     int touchUpdatedAt(@Param("id") Long id, @Param("now") LocalDateTime now);
+
+    /** 대사가 건너뛴 결제를 줄 맨 뒤로. 그사이 상태가 바뀌었으면 건드리지 않음 */
+    @Modifying
+    @Query("update Payment p set p.updatedAt = :now where p.id = :id and p.status = :status")
+    int touchUpdatedAtIfStatus(@Param("id") Long id, @Param("status") PaymentStatus status,
+                               @Param("now") LocalDateTime now);
 }
