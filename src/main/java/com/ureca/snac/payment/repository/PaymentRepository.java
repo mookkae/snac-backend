@@ -6,6 +6,7 @@ import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -57,12 +58,15 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     @Query("select p from Payment p join fetch p.member where p.id = :id")
     Optional<Payment> findByIdForUpdate(@Param("id") Long id);
 
-    /**
-     * 여러 상태의 stale 결제 건 조회 (PENDING, CANCEL_REQUESTED)
-     * updatedAt 사용: CANCEL_REQUESTED는 상태 변경 시점 기준으로 stale 판단
-     */
+    /** 오래 멈춘 결제 조회 — updatedAt = 마지막으로 다룬 시각 */
     @Query("select p from Payment p join fetch p.member where p.status in :statuses and p.updatedAt < :threshold")
     List<Payment> findStalePayments(@Param("statuses") List<PaymentStatus> statuses,
                                     @Param("threshold") LocalDateTime threshold,
                                     Pageable pageable);
+
+    /** 대사 차지: PENDING일 때만 RECONCILING. 0이면 다른 쪽이 먼저 처리함 */
+    @Modifying
+    @Query("update Payment p set p.status = com.ureca.snac.payment.entity.PaymentStatus.RECONCILING, p.updatedAt = :now "
+            + "where p.id = :id and p.status = com.ureca.snac.payment.entity.PaymentStatus.PENDING")
+    int claimForReconciliation(@Param("id") Long id, @Param("now") LocalDateTime now);
 }

@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.LocalDateTime;
 
 /**
  * 결제 취소 관련 DB 상태 변경을 담당하는 내부 서비스
@@ -104,18 +105,19 @@ public class PaymentInternalService {
         finalizeCancellation(paymentId, cancelReason);
     }
 
-    /**
-     * PENDING 결제 로컬 취소 (대사 전용)
-     * wallet 조작 없음 — PENDING은 frozen 상태가 아님
-     *
-     * @return true: 취소 처리됨, false: 이미 처리된 건 (no-op)
-     */
+    /** 대사 차지 (PENDING -> RECONCILING). false면 승인 요청이 먼저 확정함 */
+    @Transactional
+    public boolean claimForReconciliation(Long paymentId) {
+        return paymentRepository.claimForReconciliation(paymentId, LocalDateTime.now(clock)) == 1;
+    }
+
+    /** 대사 전용 로컬 취소 (PENDING·RECONCILING). false면 이미 처리된 건 */
     @Transactional
     public boolean cancelPendingPayment(Long paymentId, String cancelReason) {
         Payment payment = paymentRepository.findByIdForUpdate(paymentId)
                 .orElseThrow(PaymentNotFoundException::new);
 
-        if (payment.getStatus() != PaymentStatus.PENDING) {
+        if (payment.getStatus() != PaymentStatus.PENDING && payment.getStatus() != PaymentStatus.RECONCILING) {
             log.info("[대사] 이미 처리된 결제 건 스킵. paymentId: {}, status: {}", paymentId, payment.getStatus());
             return false;
         }
