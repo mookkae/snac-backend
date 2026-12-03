@@ -22,6 +22,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.LocalDateTime;
 
 @Slf4j
 @Service
@@ -183,6 +184,8 @@ public class PaymentServiceImpl implements PaymentService {
                 .orElseThrow(PaymentNotFoundException::new);
 
         payment.validateForConfirmation(memberId, amount);
+        // 승인 시작 시각을 남겨 대사가 처리 중인 결제를 고르지 않게
+        paymentRepository.touchUpdatedAt(payment.getId(), LocalDateTime.now(clock));
 
         log.info("[데이터 정합성 확인] 모든 검증 통과. 주문번호 : {}", orderId);
         return payment;
