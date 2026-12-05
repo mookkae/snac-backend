@@ -37,7 +37,6 @@ public class PaymentServiceImpl implements PaymentService {
     private final Clock clock;
     private final MemberRepository memberRepository;
 
-
     @Override
     @Transactional
     public Payment preparePayment(Member member, Long amount) {
@@ -62,11 +61,11 @@ public class PaymentServiceImpl implements PaymentService {
             Payment payment = paymentRepository.findByPaymentKeyWithMember(paymentKey)
                     .orElseThrow(PaymentNotFoundException::new);
 
-            // 락 없이 먼저 검증, 기간은 잠근 뒤 다시 확인
+            // 기간은 잠근 뒤 다시 확인
             payment.validateForCancellation(memberId, clock);
             log.info("[결제 취소] 검증 통과");
 
-            // 동결로 취소 중 소비 차단
+            // 취소 중 소비 차단
             try {
                 paymentInternalService.prepareForCancellation(payment.getId());
             } catch (InsufficientBalanceException e) {
@@ -74,19 +73,18 @@ public class PaymentServiceImpl implements PaymentService {
             }
             log.info("[결제 취소] 취소 준비 완료 (CANCEL_REQUESTED + 머니 동결)");
 
-            // 외부 API 호출 (트랜잭션 외부)
+            // 트랜잭션 밖에서 호출
             log.info("[결제 취소] 외부 TOSS API 호출 시작. paymentKey : {}", paymentKey);
             PaymentCancelResult cancelResult;
             try {
                 cancelResult = paymentGatewayPort.cancelPayment(paymentKey, reason);
             } catch (GatewayTransientException e) {
-                // 결과 모름: 동결 유지, 대사에 맡김, 사용자에겐 처리 중
+                // 결과 모름: 동결 유지, 대사가 마무리
                 log.warn("[결제 취소] Toss Unknown 응답 (3회 재시도 소진). " +
                         "frozen + CANCEL_REQUESTED 유지. paymentId: {}", payment.getId());
                 status = "processing";
                 return PaymentCancelResponse.ofProcessing(paymentKey);
             } catch (GatewayNotCancelableException e) {
-                // 취소 거절 확정: 동결 풀고 SUCCESS로
                 log.warn("[결제 취소] Toss 취소 거절 확정. frozen 해제 + SUCCESS 복구. paymentId: {}", payment.getId());
 
                 if (paymentInternalService.handleCancellationRejected(payment.getId())) {
@@ -162,14 +160,7 @@ public class PaymentServiceImpl implements PaymentService {
         payment.cancel(reason);
     }
 
-    /**
-     * 결제 확정 전 검증
-     *
-     * @param orderId  주문 ID
-     * @param amount   결제 금액
-     * @param memberId 결제 요청자 ID
-     * @return 검증된 Payment 엔티티
-     */
+    /** 승인 전 검증 */
     @Override
     @Transactional
     public Payment findAndValidateForConfirmation(String orderId, Long amount, Long memberId) {
@@ -179,7 +170,7 @@ public class PaymentServiceImpl implements PaymentService {
                 .orElseThrow(PaymentNotFoundException::new);
 
         payment.validateForConfirmation(memberId, amount);
-        // 승인 시작 시각을 남겨 대사가 처리 중인 결제를 고르지 않게
+        // 대사가 처리 중인 결제를 고르지 않게
         paymentRepository.touchUpdatedAt(payment.getId(), LocalDateTime.now(clock));
 
         log.info("[데이터 정합성 확인] 모든 검증 통과. 주문번호 : {}", orderId);

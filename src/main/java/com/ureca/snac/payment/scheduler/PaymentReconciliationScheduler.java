@@ -13,7 +13,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 
-/** 결제 대사 스케줄러 — 오래 멈춘 결제를 토스 상태와 맞춘다 */
+/** 오래 멈춘 결제를 토스 상태와 맞추는 대사 */
 @Slf4j
 @Component
 public class PaymentReconciliationScheduler {

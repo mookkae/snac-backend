@@ -117,7 +117,7 @@ class PaymentTest {
         @Test
         @DisplayName("실패 : CANCEL_REQUESTED 상태에서 complete 호출 -> PaymentCancellationInProgressException")
         void complete_FromCancelRequested_ThrowsException() {
-            // given: 취소 진행 중인 결제 — complete 불가
+            // given
             Payment payment = PaymentFixture.builder()
                     .member(member)
                     .status(PaymentStatus.CANCEL_REQUESTED)
@@ -257,10 +257,9 @@ class PaymentTest {
         }
 
         @Test
-        @DisplayName("실패 : CANCEL_REQUESTED가 아닌 상태에서 호출 -> InternalServerException (코드 버그)")
+        @DisplayName("실패 : 취소 대기가 아닌 상태에서 호출 -> InternalServerException")
         void revertCancellation_FromNonCancelRequested_ThrowsInternalServerException() {
-            // given: revertCancellation은 PG NOT_CANCELABLE_PAYMENT 전용 경로
-            // CANCEL_REQUESTED 이외 상태 진입은 호출 측 코드 버그이므로 500 예외
+            // given
             Payment payment = PaymentFixture.createSuccessPayment(member);
 
             // when, then
@@ -311,7 +310,7 @@ class PaymentTest {
         @Test
         @DisplayName("실패 : CANCEL_REQUESTED 상태 -> PaymentCancellationInProgressException")
         void validateForConfirmation_CancelRequestedStatus_ThrowsException() {
-            // given: 취소 진행 중인 결제에 중복 확정 시도 — race condition 방어
+            // given
             Payment payment = PaymentFixture.builder()
                     .member(member)
                     .status(PaymentStatus.CANCEL_REQUESTED)
@@ -380,7 +379,7 @@ class PaymentTest {
         @Test
         @DisplayName("실패 : CANCEL_REQUESTED 상태 -> PaymentCancellationInProgressException")
         void validateForCancellation_CancelRequestedStatus_ThrowsException() {
-            // given: 이미 취소 진행 중 — 중복 취소 시도
+            // given
             Payment payment = PaymentFixture.builder()
                     .member(member)
                     .status(PaymentStatus.CANCEL_REQUESTED)
@@ -394,7 +393,7 @@ class PaymentTest {
         @Test
         @DisplayName("실패 : CANCELED 상태 -> AlreadyCanceledPaymentException")
         void validateForCancellation_CanceledStatus_ThrowsException() {
-            // given: 이미 취소 완료된 결제 — 중복 취소 시도
+            // given
             Payment payment = PaymentFixture.builder()
                     .member(member)
                     .status(PaymentStatus.CANCELED)
@@ -408,7 +407,7 @@ class PaymentTest {
         @Test
         @DisplayName("실패 : UNKNOWN method -> PaymentMethodNotCancelableException")
         void validateForCancellation_UnknownMethod_ThrowsMethodNotCancelableException() {
-            // given: Toss 미지원 결제수단 — 기간 만료(PaymentPeriodExpiredException)가 아닌 수단 불가로 응답해야 함
+            // given : 기간 만료보다 수단 불가가 먼저
             Payment payment = PaymentFixture.builder()
                     .member(member)
                     .status(PaymentStatus.SUCCESS)
@@ -463,7 +462,7 @@ class PaymentTest {
                     .paidAt(OffsetDateTime.now())
                     .build();
 
-            // when, then: 결제 수단 취소 불가 → 기간 만료보다 먼저 검증
+            // when, then
             assertThatThrownBy(() -> payment.validateForCancellation(member.getId(), Clock.systemDefaultZone()))
                     .isInstanceOf(PaymentMethodNotCancelableException.class);
         }
@@ -479,7 +478,7 @@ class PaymentTest {
                     .paidAt(OffsetDateTime.now())
                     .build();
 
-            // when, then: method=null → isMethodCancelable() false → PaymentMethodNotCancelableException
+            // when, then
             assertThatThrownBy(() -> payment.validateForCancellation(member.getId(), Clock.systemDefaultZone()))
                     .isInstanceOf(PaymentMethodNotCancelableException.class);
         }

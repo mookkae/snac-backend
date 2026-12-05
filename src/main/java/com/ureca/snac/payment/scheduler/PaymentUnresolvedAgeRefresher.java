@@ -20,9 +20,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-/**
- * 스케줄 스레드가 대사에 묶여도 돌게 전용 스레드로 갱신하고, 나이는 수집할 때 계산해 갱신이 멈춰도 늘어난다
- */
+/** 미확정·취소 대기 결제 나이 지표. 대사가 멈춰도 돌게 전용 스레드로 갱신 */
 @Slf4j
 @Component
 public class PaymentUnresolvedAgeRefresher {
@@ -57,7 +55,7 @@ public class PaymentUnresolvedAgeRefresher {
         this.clock = clock;
         this.refreshMs = refreshMs;
         Duration firstPick = Duration.ofMinutes(staleThresholdMinutes).plus(cycleOf(cron));
-        // 30분 직전에 건너뛴 결제도 기준 시간 + 주기 안에 다시 본다
+        // 토스 유효 시간 + 처음 고르기까지
         this.expectedMaxSeconds = Duration.ofMinutes(PaymentReconciliationOrchestrator.TOSS_PAYMENT_VALID_MINUTES)
                 .plus(firstPick)
                 .toSeconds();
@@ -98,7 +96,7 @@ public class PaymentUnresolvedAgeRefresher {
             oldestCreatedAt.set(paymentRepository.findOldestCreatedAt(UNRESOLVED));
             oldestCancelRequestedAt.set(paymentRepository.findOldestCancelRequestedAt(CANCEL_PENDING));
         } catch (Exception e) {
-            // 예외가 밖으로 나가면 그 뒤 갱신이 영원히 멈춘다
+            // 던지면 이후 갱신이 멈춤
             log.warn("[미확정 결제 나이] 갱신 실패. 마지막 값 유지. error: {}", e.getMessage());
         }
     }

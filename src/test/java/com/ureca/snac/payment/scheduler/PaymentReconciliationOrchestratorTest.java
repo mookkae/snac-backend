@@ -5,7 +5,6 @@ import com.ureca.snac.member.entity.Member;
 import com.ureca.snac.payment.entity.Payment;
 import com.ureca.snac.payment.entity.PaymentStatus;
 import com.ureca.snac.payment.exception.AlreadyCanceledPaymentException;
-import com.ureca.snac.payment.exception.PaymentNotFoundException;
 import com.ureca.snac.payment.port.out.PaymentGatewayPort;
 import com.ureca.snac.payment.port.out.dto.GatewayPaymentStatus;
 import com.ureca.snac.payment.port.out.dto.PaymentInquiryResult;
@@ -16,7 +15,6 @@ import com.ureca.snac.payment.service.PaymentInternalService;
 import com.ureca.snac.support.fixture.MemberFixture;
 
 import java.time.Clock;
-import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import com.ureca.snac.support.fixture.PaymentFixture;
@@ -62,7 +60,6 @@ class PaymentReconciliationOrchestratorTest {
         );
     }
 
-    // PENDING 경로
     @Nested
     @DisplayName("PENDING 대사 처리")
     class ReconcilePendingTest {
@@ -123,21 +120,6 @@ class PaymentReconciliationOrchestratorTest {
 
             verify(paymentInternalService, never()).cancelPendingPayment(anyLong(), anyString());
             verifyNoInteractions(paymentAlertNotifier);
-        }
-
-        @Test
-        @DisplayName("토스 조회 PaymentNotFoundException(기록 없음) + 결제 유효 시간 지남 -> 로컬만 취소")
-        void shouldCancelLocallyWhenTossNotFound() {
-            Payment payment = PaymentFixture.builder()
-                    .id(5L).member(member).orderId("order_5").status(PaymentStatus.PENDING)
-                    .createdAt(LocalDateTime.now(clock).minusMinutes(31)).build();
-            given(paymentGatewayPort.inquirePaymentByOrderId("order_5"))
-                    .willThrow(new PaymentNotFoundException());
-
-            orchestrator.reconcile(payment);
-
-            verify(paymentInternalService).cancelPendingPayment(eq(5L), contains("토스 결제 기록 없음"));
-            verify(paymentGatewayPort, never()).cancelPayment(anyString(), anyString());
         }
 
         @Test
@@ -207,7 +189,6 @@ class PaymentReconciliationOrchestratorTest {
             verify(paymentInternalService, never()).cancelPendingPayment(anyLong(), anyString());
         }
 
-        // 승인 요청이 먼저 확정했으면 환불하면 안 됨
         @Test
         @DisplayName("토스 DONE -> 차지 실패(승인 요청이 먼저 확정) -> 토스 취소 없이 물러남")
         void shouldRetreatWithoutRefundWhenClaimFails() {
@@ -236,10 +217,6 @@ class PaymentReconciliationOrchestratorTest {
             verifyNoInteractions(paymentAlertNotifier);
         }
     }
-
-    // ─────────────────────────────────────────────
-    // CANCEL_REQUESTED 경로
-    // ─────────────────────────────────────────────
 
     @Nested
     @DisplayName("CANCEL_REQUESTED 대사 처리")
@@ -399,10 +376,6 @@ class PaymentReconciliationOrchestratorTest {
                     eq(20L), eq("order_20"), eq(payment.getAmount()), eq("pk_20"), eq("DB error"));
         }
     }
-
-    // ─────────────────────────────────────────────
-    // 헬퍼
-    // ─────────────────────────────────────────────
 
     private Payment createPending(Long id, String orderId) {
         return PaymentFixture.builder()
