@@ -99,7 +99,11 @@ public class PaymentReconciliationOrchestrator {
 
     /** 건너뛴 결제는 다음 대사의 줄 맨 뒤로 */
     private void defer(Payment payment) {
-        paymentInternalService.deferReconciliation(payment.getId(), payment.getStatus());
+        defer(payment, payment.getStatus());
+    }
+
+    private void defer(Payment payment, PaymentStatus status) {
+        paymentInternalService.deferReconciliation(payment.getId(), status);
     }
 
     private void reconcileCancelRequested(Payment payment) {
@@ -112,6 +116,7 @@ public class PaymentReconciliationOrchestrator {
             inquiryResult = paymentGatewayPort.inquirePaymentByOrderId(orderId);
         } catch (GatewayTransientException e) {
             log.warn("[대사] CANCEL_REQUESTED 토스 조회 일시적 오류, 다음 주기에 재시도. orderId: {}", orderId);
+            defer(payment);
             return;
         } catch (ExternalApiException e) {
             // 상태 불확실 — 동결 유지, 다음 주기 재시도 + 알림
@@ -119,6 +124,7 @@ public class PaymentReconciliationOrchestrator {
                     orderId, e.getMessage());
             paymentAlertNotifier.alertReconciliationCancelFailed(
                     payment.getId(), payment.getOrderId(), payment.getAmount(), paymentKey, e.getMessage());
+            defer(payment);
             return;
         }
 
@@ -134,6 +140,7 @@ public class PaymentReconciliationOrchestrator {
                 paymentGatewayPort.cancelPayment(paymentKey, cancelReason);
             } catch (GatewayTransientException e) {
                 log.warn("[대사] CANCEL_REQUESTED 토스 취소 일시적 오류, 다음 주기에 재시도. paymentKey: {}", paymentKey);
+                defer(payment, PaymentStatus.CANCEL_RECONCILING);
                 return;
             } catch (AlreadyCanceledPaymentException e) {
                 // Toss가 이미 취소 완료 (race condition) → fall-through, 로컬 취소 완료 처리
@@ -151,6 +158,7 @@ public class PaymentReconciliationOrchestrator {
                         paymentKey, e.getMessage());
                 paymentAlertNotifier.alertReconciliationCancelFailed(
                         payment.getId(), payment.getOrderId(), payment.getAmount(), paymentKey, e.getMessage());
+                defer(payment, PaymentStatus.CANCEL_RECONCILING);
                 return;
             }
         } else if (inquiryResult.isCanceledOrFailed()) {
@@ -160,6 +168,7 @@ public class PaymentReconciliationOrchestrator {
             // 비종료 상태 (READY, IN_PROGRESS 등) → 아직 처리 중, 다음 주기에 재확인
             log.warn("[대사] CANCEL_REQUESTED Toss 비종료 상태({}). 스킵. paymentId: {}",
                     inquiryResult.status(), payment.getId());
+            defer(payment);
             return;
         }
 
