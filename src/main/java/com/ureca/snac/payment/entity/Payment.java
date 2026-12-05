@@ -9,6 +9,7 @@ import jakarta.persistence.*;
 import lombok.*;
 
 import java.time.Clock;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -59,6 +60,9 @@ public class Payment extends BaseTimeEntity {
 
     private String cancelReason;
 
+    // 취소 대기 나이 기준
+    private LocalDateTime cancelRequestedAt;
+
     public static Payment prepare(Member member, Long amount) {
         if (amount == null || amount <= 0) {
             throw new BusinessException(INVALID_INPUT);
@@ -81,11 +85,12 @@ public class Payment extends BaseTimeEntity {
     }
 
     // 취소 의도 기록 (SUCCESS -> CANCEL_REQUESTED)
-    public void requestCancellation() {
+    public void requestCancellation(Clock clock) {
         if (!this.status.canTransitionTo(PaymentStatus.CANCEL_REQUESTED)) {
             throw new PaymentNotCancellableException();
         }
         this.status = PaymentStatus.CANCEL_REQUESTED;
+        this.cancelRequestedAt = LocalDateTime.now(clock);
     }
 
     // NOT_CANCELABLE_PAYMENT 시에만 취소 거절로 인한 상태 복구 (CANCEL_REQUESTED, CANCEL_RECONCILING -> SUCCESS)

@@ -44,7 +44,7 @@ public class PaymentInternalService {
                 .orElseThrow(PaymentNotFoundException::new);
 
         payment.validateCancellationPeriodNotExpired(clock);
-        payment.requestCancellation();
+        payment.requestCancellation(clock);
 
         walletService.freezeMoney(payment.getMember().getId(), payment.getAmount());
 

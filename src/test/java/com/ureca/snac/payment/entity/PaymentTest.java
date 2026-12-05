@@ -141,7 +141,7 @@ class PaymentTest {
             Payment payment = PaymentFixture.createSuccessPayment(member);
 
             // when
-            payment.requestCancellation();
+            payment.requestCancellation(Clock.systemDefaultZone());
 
             // then
             assertThat(payment.getStatus()).isEqualTo(PaymentStatus.CANCEL_REQUESTED);
@@ -154,7 +154,7 @@ class PaymentTest {
             Payment payment = Payment.prepare(member, 10000L);
 
             // when, then
-            assertThatThrownBy(() -> payment.requestCancellation())
+            assertThatThrownBy(() -> payment.requestCancellation(Clock.systemDefaultZone()))
                     .isInstanceOf(PaymentNotCancellableException.class);
         }
 
@@ -168,7 +168,7 @@ class PaymentTest {
                     .build();
 
             // when, then
-            assertThatThrownBy(() -> payment.requestCancellation())
+            assertThatThrownBy(() -> payment.requestCancellation(Clock.systemDefaultZone()))
                     .isInstanceOf(PaymentNotCancellableException.class);
         }
     }

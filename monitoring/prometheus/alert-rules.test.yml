@@ -76,3 +76,23 @@ tests:
             exp_annotations:
               summary: "충전 결제가 45m 1s째 확정되지 못하고 있습니다"
               description: "대사가 토스 상태로 확정하지 못한 결제가 있습니다. 토스에서는 결제됐는데 머니가 들어가지 않았거나 환불이 안 됐을 수 있습니다. 앱 로그의 '[대사]' 토스 조회·취소 오류와 토스 결제 내역을 확인하세요."
+
+  # 정상 최대 600초: 900초까지 안 울림, 901초 울림
+  - interval: 5s
+    input_series:
+      - series: 'payment_oldest_cancel_pending_age_seconds{instance="a"}'
+        values: '900 901'
+      - series: 'payment_cancel_pending_expected_max_seconds{instance="a"}'
+        values: '600 600'
+    alert_rule_test:
+      - eval_time: 0s
+        alertname: PaymentCancelPending
+        exp_alerts: []
+      - eval_time: 5s
+        alertname: PaymentCancelPending
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "충전 취소가 15m 1s째 끝나지 못하고 있습니다"
+              description: "대사가 토스 상태로 끝내지 못한 취소 대기 결제가 있습니다. 사용자 머니가 동결된 채 묶여 있습니다. 앱 로그의 '[대사]' 토스 조회·취소 오류와 토스 결제 내역을 확인하세요."

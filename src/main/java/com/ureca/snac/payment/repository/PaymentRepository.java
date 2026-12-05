@@ -45,6 +45,10 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     @Query("select min(p.createdAt) from Payment p where p.status in :statuses")
     LocalDateTime findOldestCreatedAt(@Param("statuses") List<PaymentStatus> statuses);
 
+    /** 가장 이른 취소 요청 시각, 없으면 null */
+    @Query("select min(p.cancelRequestedAt) from Payment p where p.status in :statuses")
+    LocalDateTime findOldestCancelRequestedAt(@Param("statuses") List<PaymentStatus> statuses);
+
     /** 대사 차지: PENDING일 때만 RECONCILING. 0이면 다른 쪽이 먼저 처리함 */
     @Modifying
     @Query("update Payment p set p.status = com.ureca.snac.payment.entity.PaymentStatus.RECONCILING, p.updatedAt = :now "

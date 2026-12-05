@@ -27,6 +27,7 @@ import static org.awaitility.Awaitility.await;
  * 1. 미확정 결제(PENDING, RECONCILING) 중 가장 오래된 주문서의 나이를 낸다
  * 2. 확정된 결제(SUCCESS, CANCELED)는 세지 않는다
  * 3. 정상 결제가 미확정으로 머물 수 있는 가장 긴 나이(토스 유효 30분 + 기준 + 주기)를 낸다
+ * 4. 정상 취소가 대기로 머물 수 있는 가장 긴 나이(기준 + 주기)를 낸다
  */
 @DisplayName("미확정 결제 나이 지표 통합 테스트")
 @TestPropertySource(properties = {
@@ -93,6 +94,13 @@ class PaymentUnresolvedAgeIntegrationTest extends IntegrationTestSupport {
     void scenario3_expectedMaxAge() {
         // 토스 유효 30분 + 기준 5분 + 주기 5분 = 40분
         assertThat(gauge(EXPECTED_MAX_METRIC)).isEqualTo(2400.0);
+    }
+
+    @Test
+    @DisplayName("시나리오 4 : 정상 취소가 대기로 머물 수 있는 가장 긴 나이를 낸다")
+    void scenario4_cancelExpectedMaxAge() {
+        // 기준 5분 + 주기 5분 = 10분
+        assertThat(gauge("payment_cancel_pending_expected_max_seconds")).isEqualTo(600.0);
     }
 
     private String prepareOrder() {
