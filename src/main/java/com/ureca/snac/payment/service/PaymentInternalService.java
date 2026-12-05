@@ -34,41 +34,28 @@ public class PaymentInternalService {
     private final TransactionAwareMetricRecorder metricRecorder;
     private final Clock clock;
 
-    /**
-     * 취소 준비: Payment 상태 변경 + Wallet 동결을 단일 트랜잭션으로 처리
-     * 동결된 금액은 Toss 결과 확정 전까지 소비 불가 -> 이중지불 취약 창 제거
-     */
+    /** 취소 요청 기록과 머니 동결을 한 트랜잭션으로 */
     @Transactional
     public void prepareForCancellation(Long paymentId) {
         Payment payment = paymentRepository.findByIdForUpdate(paymentId)
                 .orElseThrow(PaymentNotFoundException::new);
 
         payment.validateCancellationPeriodNotExpired(clock);
-        payment.requestCancellation();
+        payment.requestCancellation(clock);
 
         walletService.freezeMoney(payment.getMember().getId(), payment.getAmount());
 
         log.info("[취소 준비] CANCEL_REQUESTED + 머니 동결 완료. paymentId: {}", paymentId);
     }
 
-    /**
-     * 토스페이먼츠 결제 취소 성공 후 내부 DB 상태 반영
-     * finalizeCancellation에 위임하여 취소 완결 로직을 단일 지점으로 유지
-     */
+    /** 토스 취소 성공 뒤 취소 완결 */
     @Transactional
     public void processCancellationInDB(Long paymentId, PaymentCancelResponse cancelResponse) {
         log.info("[내부 처리] 결제 취소 DB 상태 변경 시작. paymentId: {}", paymentId);
         finalizeCancellation(paymentId, cancelResponse.reason());
     }
 
-    /**
-     * 결제 취소 완결 — canonical 구현
-     * Payment CANCELED + 동결 머니 소각 + 자산 변동 기록을 원자적으로 처리
-     * 대사 스케줄러(completeCancellationForReconciliation)와
-     * 보상 리스너(processCompensation) 두 경로에서 공유
-     *
-     * <p>멱등성: Payment가 이미 CANCELED면 조기 반환 (대사/보상 중복 실행 안전)
-     */
+    /** CANCELED + 동결 소각 + 자산 기록. 이미 CANCELED면 건너뜀 */
     private void finalizeCancellation(Long paymentId, String reason) {
         Payment payment = paymentRepository.findByIdForUpdate(paymentId)
                 .orElseThrow(PaymentNotFoundException::new);
@@ -89,16 +76,19 @@ public class PaymentInternalService {
         log.info("[취소 완결] 자산 변동 기록 완료. paymentId: {}", paymentId);
     }
 
-    /**
-     * CANCEL_REQUESTED 결제 취소 완결 — 대사 스케줄러 전용
-     * frozen 머니 소각 + 자산 기록까지 원자적으로 처리
-     */
+    /** 대사의 취소 완결 */
     @Transactional
     public void completeCancellationForReconciliation(Long paymentId, String cancelReason) {
         finalizeCancellation(paymentId, cancelReason);
     }
 
-    /** 대사 차지 (PENDING -> RECONCILING). false면 승인 요청이 먼저 확정함 */
+    /** 대사 취소 차지, false면 요청이 먼저 처리 */
+    @Transactional
+    public boolean claimCancelForReconciliation(Long paymentId) {
+        return paymentRepository.claimCancelForReconciliation(paymentId, LocalDateTime.now(clock)) == 1;
+    }
+
+    /** 대사 환불 차지, false면 승인 요청이 먼저 처리 */
     @Transactional
     public boolean claimForReconciliation(Long paymentId) {
         return paymentRepository.claimForReconciliation(paymentId, LocalDateTime.now(clock)) == 1;
@@ -109,13 +99,13 @@ public class PaymentInternalService {
         return paymentRepository.findById(paymentId).orElseThrow(PaymentNotFoundException::new).getStatus();
     }
 
-    /** 대사가 건너뛴 결제를 다음 대사의 줄 맨 뒤로 */
+    /** 건너뛴 결제를 대사 줄 맨 뒤로 */
     @Transactional
     public void deferReconciliation(Long paymentId, PaymentStatus status) {
         paymentRepository.touchUpdatedAtIfStatus(paymentId, status, LocalDateTime.now(clock));
     }
 
-    /** 대사 전용 로컬 취소 (PENDING·RECONCILING). false면 이미 처리된 건 */
+    /** 대사의 충전 로컬 취소, false면 이미 처리됨 */
     @Transactional
     public boolean cancelPendingPayment(Long paymentId, String cancelReason) {
         Payment payment = paymentRepository.findByIdForUpdate(paymentId)
@@ -132,26 +122,38 @@ public class PaymentInternalService {
         return true;
     }
 
-    /**
-     * Toss NOT_CANCELABLE_PAYMENT 확정 시 취소 거절 처리
-     * frozen 해동 + Payment CANCEL_REQUESTED -> SUCCESS 복구
-     */
+    /** 요청의 취소 거절 복구, false면 대사가 차지해 되돌리지 않음 */
     @Transactional
-    public void handleCancellationRejected(Long paymentId) {
+    public boolean handleCancellationRejected(Long paymentId) {
         Payment payment = paymentRepository.findByIdForUpdate(paymentId)
                 .orElseThrow(PaymentNotFoundException::new);
 
+        // 대사의 토스 취소가 성공할 수 있어 대사 결과에 맡김
+        if (payment.getStatus() == PaymentStatus.CANCEL_RECONCILING) {
+            log.warn("[취소 거절] 대사가 차지한 결제. 되돌리지 않음. paymentId: {}", paymentId);
+            return false;
+        }
+
+        revert(payment);
+        return true;
+    }
+
+    /** 대사의 취소 거절 복구 */
+    @Transactional
+    public void handleCancellationRejectedByReconciliation(Long paymentId) {
+        Payment payment = paymentRepository.findByIdForUpdate(paymentId)
+                .orElseThrow(PaymentNotFoundException::new);
+        revert(payment);
+    }
+
+    private void revert(Payment payment) {
         payment.revertCancellation();
         walletService.unfreezeMoney(payment.getMember().getId(), payment.getAmount());
 
-        log.info("[취소 거절 복구] Payment SUCCESS 복구 + frozen 해제 완료. paymentId: {}", paymentId);
+        log.info("[취소 거절 복구] Payment SUCCESS 복구 + frozen 해제 완료. paymentId: {}", payment.getId());
     }
 
-    /**
-     * 취소 DB 처리 실패 시 보상 이벤트 발행
-     * REQUIRES_NEW: 바깥 롤백과 독립
-     * CANCEL_REQUESTED로 남아 이벤트가 실패해도 대사가 복구
-     */
+    /** 토스 취소 뒤 DB 실패 시 보상 이벤트 발행, 바깥 롤백과 독립 */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void compensateCancellationFailure(Payment payment, Long memberId,
                                               PaymentCancelResponse cancelResponse, Exception originalError) {
@@ -172,7 +174,7 @@ public class PaymentInternalService {
                     payment.getId(), memberId);
 
         } catch (Exception compensationError) {
-            // Outbox 저장마저 실패 -> Payment CANCEL_REQUESTED 유지 -> 대사 스케줄러가 복구
+            // 발행 실패해도 취소 대기로 남아 대사가 끝냄
             log.error("[결제 취소 보상 실패] 이벤트 발행 실패. " +
                             "paymentId: {}, memberId: {}, amount: {}, " +
                             "원본 오류: {}, 보상 오류: {}",
@@ -183,7 +185,7 @@ public class PaymentInternalService {
                     compensationError.getMessage(),
                     compensationError);
 
-            // @EventListener는 트랜잭션 바인딩 없이 즉시 동기 실행 -> 롤백 상태에서도 신뢰성 확보
+            // 롤백돼도 알림이 가게 동기 이벤트
             eventPublisher.publishEvent(new CompensationFailureEvent(
                     payment.getId(),
                     memberId,
@@ -198,10 +200,7 @@ public class PaymentInternalService {
         }
     }
 
-    /**
-     * 결제 취소 보상 이벤트 처리
-     * Listener에서 호출하여 self-invocation 문제 해결
-     */
+    /** 보상 리스너의 취소 완결 */
     @Transactional
     public void processCompensation(PaymentCancelCompensationEvent event) {
         finalizeCancellation(event.paymentId(), event.reason());

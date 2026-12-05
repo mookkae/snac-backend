@@ -4,7 +4,7 @@ rule_files:
 evaluation_interval: 5s
 
 tests:
-  # 재발행 기준 3분(180초). 대기 시간 239초는 기준 + 60초 이하라 안 울리고, 241초부터 울린다
+  # 기준 180초: 240초까지 안 울림, 241초 울림
   - interval: 5s
     input_series:
       - series: 'outbox_oldest_pending_age_seconds{instance="a"}'
@@ -24,7 +24,7 @@ tests:
               summary: "지갑 생성·가입 보너스 이벤트가 4m 1s째 발행되지 못하고 있습니다"
               description: "재발행 기준 시간보다 60초 넘게 브로커로 보내지 못한 이벤트가 있습니다. 브로커 상태와 앱 로그의 '[Outbox Scheduler] 브로커 연결 실패'를 확인하세요."
 
-  # 서버 2대가 같은 DB 값을 내도 알림은 1건이다
+  # 서버 2대여도 알림 1건
   - interval: 5s
     input_series:
       - series: 'outbox_oldest_pending_age_seconds{instance="a"}'
@@ -45,7 +45,7 @@ tests:
               summary: "지갑 생성·가입 보너스 이벤트가 4m 1s째 발행되지 못하고 있습니다"
               description: "재발행 기준 시간보다 60초 넘게 브로커로 보내지 못한 이벤트가 있습니다. 브로커 상태와 앱 로그의 '[Outbox Scheduler] 브로커 연결 실패'를 확인하세요."
 
-  # 재발행 기준이 5분이면 241초는 정상이다
+  # 기준 300초면 241초는 정상
   - interval: 5s
     input_series:
       - series: 'outbox_oldest_pending_age_seconds{instance="a"}'
@@ -57,7 +57,7 @@ tests:
         alertname: OutboxPublishDelayed
         exp_alerts: []
 
-  # 기준 5분, 주기 5분이면 정상 최대 나이 2,400초. 2,700초(+ 대사 한 번 5분)까지는 안 울리고, 넘으면 울린다
+  # 정상 최대 2,400초: 2,700초까지 안 울림, 2,701초 울림
   - interval: 5s
     input_series:
       - series: 'payment_oldest_unresolved_age_seconds{instance="a"}'
@@ -76,3 +76,23 @@ tests:
             exp_annotations:
               summary: "충전 결제가 45m 1s째 확정되지 못하고 있습니다"
               description: "대사가 토스 상태로 확정하지 못한 결제가 있습니다. 토스에서는 결제됐는데 머니가 들어가지 않았거나 환불이 안 됐을 수 있습니다. 앱 로그의 '[대사]' 토스 조회·취소 오류와 토스 결제 내역을 확인하세요."
+
+  # 정상 최대 600초: 900초까지 안 울림, 901초 울림
+  - interval: 5s
+    input_series:
+      - series: 'payment_oldest_cancel_pending_age_seconds{instance="a"}'
+        values: '900 901'
+      - series: 'payment_cancel_pending_expected_max_seconds{instance="a"}'
+        values: '600 600'
+    alert_rule_test:
+      - eval_time: 0s
+        alertname: PaymentCancelPending
+        exp_alerts: []
+      - eval_time: 5s
+        alertname: PaymentCancelPending
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "충전 취소가 15m 1s째 끝나지 못하고 있습니다"
+              description: "대사가 토스 상태로 끝내지 못한 취소 대기 결제가 있습니다. 사용자 머니가 동결된 채 묶여 있습니다. 앱 로그의 '[대사]' 토스 조회·취소 오류와 토스 결제 내역을 확인하세요."
