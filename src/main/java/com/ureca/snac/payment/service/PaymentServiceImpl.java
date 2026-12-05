@@ -89,9 +89,10 @@ public class PaymentServiceImpl implements PaymentService {
                 // 취소 거절 확정: 동결 풀고 SUCCESS로
                 log.warn("[결제 취소] Toss 취소 거절 확정. frozen 해제 + SUCCESS 복구. paymentId: {}", payment.getId());
 
-                paymentInternalService.handleCancellationRejected(payment.getId());
-                paymentAlertNotifier.alertCancellationRejectedByGateway(
-                        payment.getId(), payment.getOrderId(), payment.getAmount(), paymentKey, "직접 취소");
+                if (paymentInternalService.handleCancellationRejected(payment.getId())) {
+                    paymentAlertNotifier.alertCancellationRejectedByGateway(
+                            payment.getId(), payment.getOrderId(), payment.getAmount(), paymentKey, "직접 취소");
+                }
                 throw e;
             } catch (ExternalApiException e) {
                 // 분류 안 된 오류도 결과 모름으로 취급

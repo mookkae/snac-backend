@@ -22,7 +22,7 @@ import java.time.LocalDateTime;
  * 결제 대사 오케스트레이터
  * <p>
  * 스케줄러로부터 위임받아 개별 결제의 상태를 토스와 대조하고 정합성을 복구한다.
- * PENDING, RECONCILING, CANCEL_REQUESTED 경로의 복구 전략을 각각 담당한다.
+ * PENDING, RECONCILING, 취소 대기(CANCEL_REQUESTED, CANCEL_RECONCILING) 경로의 복구 전략을 각각 담당한다.
  */
 @Slf4j
 @Component
@@ -38,7 +38,8 @@ public class PaymentReconciliationOrchestrator {
     private final Clock clock;
 
     public void reconcile(Payment payment) {
-        if (payment.getStatus() == PaymentStatus.CANCEL_REQUESTED) {
+        if (payment.getStatus() == PaymentStatus.CANCEL_REQUESTED
+                || payment.getStatus() == PaymentStatus.CANCEL_RECONCILING) {
             reconcileCancelRequested(payment);
             return;
         }
@@ -122,6 +123,12 @@ public class PaymentReconciliationOrchestrator {
         }
 
         if (inquiryResult.isDone()) {
+            // 토스 취소 전 차지, 요청이 먼저 끝냈으면 물러남
+            if (payment.getStatus() == PaymentStatus.CANCEL_REQUESTED
+                    && !paymentInternalService.claimCancelForReconciliation(payment.getId())) {
+                log.info("[대사] 요청이 먼저 끝낸 취소. 토스 취소 안 하고 물러남. paymentId: {}", payment.getId());
+                return;
+            }
             // 토스에서 아직 결제 상태 → 취소 API 호출 필요
             try {
                 paymentGatewayPort.cancelPayment(paymentKey, cancelReason);
@@ -134,7 +141,7 @@ public class PaymentReconciliationOrchestrator {
             } catch (GatewayNotCancelableException e) {
                 // 취소 불가 확정 → frozen 해제 + SUCCESS 복구
                 log.warn("[대사] Toss 취소 거절 확정. frozen 해제 + SUCCESS 복구. paymentId: {}", payment.getId());
-                paymentInternalService.handleCancellationRejected(payment.getId());
+                paymentInternalService.handleCancellationRejectedByReconciliation(payment.getId());
                 paymentAlertNotifier.alertCancellationRejectedByGateway(
                         payment.getId(), payment.getOrderId(), payment.getAmount(), paymentKey, "스케줄러");
                 return;

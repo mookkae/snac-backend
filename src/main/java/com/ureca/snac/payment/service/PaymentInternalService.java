@@ -98,6 +98,12 @@ public class PaymentInternalService {
         finalizeCancellation(paymentId, cancelReason);
     }
 
+    /** 대사 취소 차지, false면 요청이 먼저 처리 */
+    @Transactional
+    public boolean claimCancelForReconciliation(Long paymentId) {
+        return paymentRepository.claimCancelForReconciliation(paymentId, LocalDateTime.now(clock)) == 1;
+    }
+
     /** 대사 차지 (PENDING -> RECONCILING). false면 승인 요청이 먼저 확정함 */
     @Transactional
     public boolean claimForReconciliation(Long paymentId) {
@@ -133,18 +139,39 @@ public class PaymentInternalService {
     }
 
     /**
-     * Toss NOT_CANCELABLE_PAYMENT 확정 시 취소 거절 처리
+     * 요청이 Toss NOT_CANCELABLE_PAYMENT를 받았을 때 취소 거절 처리
      * frozen 해동 + Payment CANCEL_REQUESTED -> SUCCESS 복구
+     *
+     * @return false면 대사가 이미 토스 취소를 보내려고 차지한 결제라 되돌리지 않음
      */
     @Transactional
-    public void handleCancellationRejected(Long paymentId) {
+    public boolean handleCancellationRejected(Long paymentId) {
         Payment payment = paymentRepository.findByIdForUpdate(paymentId)
                 .orElseThrow(PaymentNotFoundException::new);
 
+        // 대사의 토스 취소가 성공할 수 있어 대사 결과에 맡김
+        if (payment.getStatus() == PaymentStatus.CANCEL_RECONCILING) {
+            log.warn("[취소 거절] 대사가 차지한 결제. 되돌리지 않음. paymentId: {}", paymentId);
+            return false;
+        }
+
+        revert(payment);
+        return true;
+    }
+
+    /** 대사의 취소 거절 복구 */
+    @Transactional
+    public void handleCancellationRejectedByReconciliation(Long paymentId) {
+        Payment payment = paymentRepository.findByIdForUpdate(paymentId)
+                .orElseThrow(PaymentNotFoundException::new);
+        revert(payment);
+    }
+
+    private void revert(Payment payment) {
         payment.revertCancellation();
         walletService.unfreezeMoney(payment.getMember().getId(), payment.getAmount());
 
-        log.info("[취소 거절 복구] Payment SUCCESS 복구 + frozen 해제 완료. paymentId: {}", paymentId);
+        log.info("[취소 거절 복구] Payment SUCCESS 복구 + frozen 해제 완료. paymentId: {}", payment.getId());
     }
 
     /**

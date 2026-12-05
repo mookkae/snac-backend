@@ -88,10 +88,10 @@ public class Payment extends BaseTimeEntity {
         this.status = PaymentStatus.CANCEL_REQUESTED;
     }
 
-    // NOT_CANCELABLE_PAYMENT 시에만 취소 거절로 인한 상태 복구 (CANCEL_REQUESTED -> SUCCESS)
+    // NOT_CANCELABLE_PAYMENT 시에만 취소 거절로 인한 상태 복구 (CANCEL_REQUESTED, CANCEL_RECONCILING -> SUCCESS)
     public void revertCancellation() {
-        if (this.status != PaymentStatus.CANCEL_REQUESTED) {
-            // 이 경로는 PG NOT_CANCELABLE_PAYMENT 응답 처리 전용 — CANCEL_REQUESTED 이외 상태 진입은 코드 버그
+        if (this.status != PaymentStatus.CANCEL_REQUESTED && this.status != PaymentStatus.CANCEL_RECONCILING) {
+            // 이 경로는 PG NOT_CANCELABLE_PAYMENT 응답 처리 전용 — 취소 대기 이외 상태 진입은 코드 버그
             throw new InternalServerException(PAYMENT_INTERNAL_ERROR,
                     "revertCancellation 잘못된 상태 진입: " + this.status);
         }
@@ -120,7 +120,7 @@ public class Payment extends BaseTimeEntity {
 
     public void validateForCancellation(Long memberId, Clock clock) {
         switch (this.status) {
-            case CANCEL_REQUESTED, RECONCILING -> throw new PaymentCancellationInProgressException();
+            case CANCEL_REQUESTED, RECONCILING, CANCEL_RECONCILING -> throw new PaymentCancellationInProgressException();
             case CANCELED         -> throw new AlreadyCanceledPaymentException();
             case PENDING          -> throw new PaymentNotCancellableException();
             case SUCCESS          -> { /* 정상 취소 가능 상태 — 아래 검증 계속 */ }
@@ -166,7 +166,7 @@ public class Payment extends BaseTimeEntity {
     private void validateNotTerminated() {
         switch (this.status) {
             case SUCCESS          -> throw new PaymentAlreadySuccessException();
-            case CANCEL_REQUESTED, RECONCILING -> throw new PaymentCancellationInProgressException();
+            case CANCEL_REQUESTED, RECONCILING, CANCEL_RECONCILING -> throw new PaymentCancellationInProgressException();
             case CANCELED         -> throw new AlreadyCanceledPaymentException();
             case PENDING          -> { /* 정상 진입 가능 상태 */ }
         }

@@ -251,6 +251,7 @@ class PaymentReconciliationOrchestratorTest {
             Payment payment = createCancelRequested(11L, "order_11", "pk_11");
             given(paymentGatewayPort.inquirePaymentByOrderId("order_11"))
                     .willReturn(tossResponse("pk_11", "order_11", "DONE"));
+            given(paymentInternalService.claimCancelForReconciliation(11L)).willReturn(true);
 
             orchestrator.reconcile(payment);
 
@@ -307,12 +308,14 @@ class PaymentReconciliationOrchestratorTest {
             Payment payment = createCancelRequested(15L, "order_15", "pk_15");
             given(paymentGatewayPort.inquirePaymentByOrderId("order_15"))
                     .willReturn(tossResponse("pk_15", "order_15", "DONE"));
+            given(paymentInternalService.claimCancelForReconciliation(15L)).willReturn(true);
             doThrow(new GatewayTransientException(new RuntimeException("timeout")))
                     .when(paymentGatewayPort).cancelPayment(eq("pk_15"), anyString());
 
             orchestrator.reconcile(payment);
 
-            verifyNoInteractions(paymentInternalService, paymentAlertNotifier);
+            verify(paymentInternalService, never()).completeCancellationForReconciliation(anyLong(), anyString());
+            verifyNoInteractions(paymentAlertNotifier);
         }
 
         @Test
@@ -321,6 +324,7 @@ class PaymentReconciliationOrchestratorTest {
             Payment payment = createCancelRequested(16L, "order_16", "pk_16");
             given(paymentGatewayPort.inquirePaymentByOrderId("order_16"))
                     .willReturn(tossResponse("pk_16", "order_16", "DONE"));
+            given(paymentInternalService.claimCancelForReconciliation(16L)).willReturn(true);
             doThrow(new AlreadyCanceledPaymentException())
                     .when(paymentGatewayPort).cancelPayment(eq("pk_16"), anyString());
 
@@ -336,12 +340,13 @@ class PaymentReconciliationOrchestratorTest {
             Payment payment = createCancelRequested(17L, "order_17", "pk_17");
             given(paymentGatewayPort.inquirePaymentByOrderId("order_17"))
                     .willReturn(tossResponse("pk_17", "order_17", "DONE"));
+            given(paymentInternalService.claimCancelForReconciliation(17L)).willReturn(true);
             doThrow(new GatewayNotCancelableException())
                     .when(paymentGatewayPort).cancelPayment(eq("pk_17"), anyString());
 
             orchestrator.reconcile(payment);
 
-            verify(paymentInternalService).handleCancellationRejected(eq(17L));
+            verify(paymentInternalService).handleCancellationRejectedByReconciliation(eq(17L));
             verify(paymentAlertNotifier).alertCancellationRejectedByGateway(
                     eq(17L), eq("order_17"), eq(payment.getAmount()), eq("pk_17"), eq("스케줄러"));
             verify(paymentInternalService, never()).completeCancellationForReconciliation(anyLong(), anyString());
@@ -353,13 +358,14 @@ class PaymentReconciliationOrchestratorTest {
             Payment payment = createCancelRequested(18L, "order_18", "pk_18");
             given(paymentGatewayPort.inquirePaymentByOrderId("order_18"))
                     .willReturn(tossResponse("pk_18", "order_18", "DONE"));
+            given(paymentInternalService.claimCancelForReconciliation(18L)).willReturn(true);
             doThrow(new ExternalApiException(PAYMENT_GATEWAY_API_ERROR, "UNKNOWN_ERROR"))
                     .when(paymentGatewayPort).cancelPayment(eq("pk_18"), anyString());
 
             orchestrator.reconcile(payment);
 
             verify(paymentInternalService, never()).completeCancellationForReconciliation(anyLong(), anyString());
-            verify(paymentInternalService, never()).handleCancellationRejected(anyLong());
+            verify(paymentInternalService, never()).handleCancellationRejectedByReconciliation(anyLong());
             verify(paymentAlertNotifier).alertReconciliationCancelFailed(
                     eq(18L), eq("order_18"), eq(payment.getAmount()), eq("pk_18"), anyString());
         }

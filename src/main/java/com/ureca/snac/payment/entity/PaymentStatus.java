@@ -26,6 +26,13 @@ public enum PaymentStatus {
     CANCEL_REQUESTED {
         @Override
         public boolean canTransitionTo(PaymentStatus next) {
+            return next == SUCCESS || next == CANCELED || next == CANCEL_RECONCILING;
+        }
+    },
+    /** 대사가 취소하려고 차지함, 머니 동결 */
+    CANCEL_RECONCILING {
+        @Override
+        public boolean canTransitionTo(PaymentStatus next) {
             return next == SUCCESS || next == CANCELED;
         }
     },

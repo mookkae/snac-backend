@@ -43,7 +43,8 @@ public class PaymentReconciliationScheduler {
         LocalDateTime threshold = LocalDateTime.now(clock).minusMinutes(staleThresholdMinutes);
 
         List<Payment> stalePayments = paymentRepository.findStalePayments(
-                List.of(PaymentStatus.PENDING, PaymentStatus.RECONCILING, PaymentStatus.CANCEL_REQUESTED),
+                List.of(PaymentStatus.PENDING, PaymentStatus.RECONCILING,
+                        PaymentStatus.CANCEL_REQUESTED, PaymentStatus.CANCEL_RECONCILING),
                 threshold, PageRequest.of(0, batchSize));
 
         if (stalePayments.isEmpty()) {

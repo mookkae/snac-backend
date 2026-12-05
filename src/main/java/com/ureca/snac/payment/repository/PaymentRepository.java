@@ -51,6 +51,12 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
             + "where p.id = :id and p.status = com.ureca.snac.payment.entity.PaymentStatus.PENDING")
     int claimForReconciliation(@Param("id") Long id, @Param("now") LocalDateTime now);
 
+    /** CANCEL_REQUESTED -> CANCEL_RECONCILING, 0이면 요청이 먼저 처리 */
+    @Modifying
+    @Query("update Payment p set p.status = com.ureca.snac.payment.entity.PaymentStatus.CANCEL_RECONCILING, p.updatedAt = :now "
+            + "where p.id = :id and p.status = com.ureca.snac.payment.entity.PaymentStatus.CANCEL_REQUESTED")
+    int claimCancelForReconciliation(@Param("id") Long id, @Param("now") LocalDateTime now);
+
     /** 승인 시작 때 갱신 — 처리 중인 결제를 대사가 고르지 않게 */
     @Modifying
     @Query("update Payment p set p.updatedAt = :now where p.id = :id")
