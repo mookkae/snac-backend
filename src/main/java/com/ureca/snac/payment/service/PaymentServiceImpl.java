@@ -163,13 +163,14 @@ public class PaymentServiceImpl implements PaymentService {
     /** 승인 전 검증 */
     @Override
     @Transactional
-    public Payment findAndValidateForConfirmation(String orderId, Long amount, Long memberId) {
+    public Payment findAndValidateForConfirmation(String orderId, String paymentKey, Long amount, Long memberId) {
         log.info("[데이터 정합성 확인] 시작. 주문번호 : {}", orderId);
 
         Payment payment = paymentRepository.findByOrderIdWithMemberForUpdate(orderId)
                 .orElseThrow(PaymentNotFoundException::new);
 
         payment.validateForConfirmation(memberId, amount);
+        payment.recordPaymentKey(paymentKey);
         // 대사가 처리 중인 결제를 고르지 않게
         paymentRepository.touchUpdatedAt(payment.getId(), LocalDateTime.now(clock));
 

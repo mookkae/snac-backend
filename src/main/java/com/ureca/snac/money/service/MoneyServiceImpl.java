@@ -14,6 +14,7 @@ import com.ureca.snac.payment.exception.AlreadyCanceledPaymentException;
 import com.ureca.snac.payment.exception.PaymentAlreadySuccessException;
 import com.ureca.snac.payment.port.out.PaymentGatewayPort;
 import com.ureca.snac.payment.port.out.dto.PaymentConfirmResult;
+import com.ureca.snac.payment.port.out.dto.PaymentInquiryResult;
 import com.ureca.snac.payment.service.PaymentInternalService;
 import com.ureca.snac.payment.service.PaymentService;
 import io.micrometer.core.instrument.Counter;
@@ -28,7 +29,7 @@ import static com.ureca.snac.common.BaseCode.PAYMENT_INTERNAL_ERROR;
 
 /**
  * 머니 충전 서비스 Fail-Fast
- * Toss 승인 실패 -> 예외 전파 (출금 안됨, 취소 필요 없음)
+ * Toss 승인 예외 -> 예외 전파 (승인 여부는 대사가 확인)
  * Toss 승인 성공 + DB 실패 -> 머니가 안 들어간 게 확인될 때만 Auto-Cancel
  * Auto-Cancel 마저 실패 -> Slack 알림 (수동 복구 필요)
  */
@@ -93,17 +94,17 @@ public class MoneyServiceImpl implements MoneyService {
             log.info("[머니 충전 처리] 시작. 주문 번호 : {}, 요청 금액 : {}", orderId, amount);
 
             // 1. 트랜잭션 내에서 Payment 검증
-            Payment payment = paymentService.findAndValidateForConfirmation(orderId, amount, memberId);
+            Payment payment = paymentService.findAndValidateForConfirmation(orderId, paymentKey, amount, memberId);
 
             // 2. 트랜잭션 밖에서 Toss 승인 요청
-            // 예외 전파 시 Toss가 승인하지 않았으므로 돈이 빠지지 않아 취소 불필요.
+            // 예외면 승인 여부를 모름. 대사가 paymentKey로 확인해 끝냄
             PaymentConfirmResult confirmResult;
             try {
                 confirmResult = paymentGatewayPort.confirmPayment(paymentKey, orderId, amount);
             } catch (PaymentAlreadySuccessException e) {
                 log.warn("[머니 충전 처리] 토스 기결제 건 확인. 조회 API로 데이터 복구. orderId: {}", orderId);
-                var inquiryResult = paymentGatewayPort.inquirePaymentByOrderId(orderId);
-                
+                PaymentInquiryResult inquiryResult = paymentGatewayPort.inquirePayment(paymentKey);
+
                 if (!inquiryResult.isDone()) {
                     log.error("[머니 충전 처리] 토스 기결제 건 조회 실패 (상태 불일치). orderId: {}, status: {}", orderId, inquiryResult.status());
                     throw new InternalServerException(PAYMENT_INTERNAL_ERROR);
@@ -112,10 +113,8 @@ public class MoneyServiceImpl implements MoneyService {
                 confirmResult = new PaymentConfirmResult(paymentKey, inquiryResult.method(), inquiryResult.approvedAt());
             }
 
-            // 3. 여기 도달 = Toss 승인 완료 (돈 빠짐!)
-            // 이제부터 실패하면 머니가 안 들어간 게 확인될 때만 Auto-Cancel
+            // 3. 승인됨. 이후 실패는 머니가 안 들어간 게 확인될 때만 환불
             try {
-                // DB 저장 시도
                 moneyDepositorRetryFacade.deposit(payment.getId(), memberId, confirmResult);
             } catch (PaymentAlreadySuccessException e) {
                 // 정상적인 멱등성 보장 응답: 이미 처리된 결제, DB 장애 아님 → Auto-Cancel 불필요
@@ -172,8 +171,7 @@ public class MoneyServiceImpl implements MoneyService {
         }
     }
 
-    // Toss 승인 성공 후 Auto-Cancel 실패 시 이벤트 발행
-    // payment는 detached 엔티티 — id/amount/orderId/paymentKey 스칼라 필드만 접근.
+    // payment는 detached라 스칼라 필드만 읽음
     private void autoCancelAfterConfirmSuccess(Payment payment, String paymentKey, Long memberId, Exception cause) {
 
         try {
@@ -183,11 +181,9 @@ public class MoneyServiceImpl implements MoneyService {
 
             log.info("[Auto-Cancel 성공] paymentKey: {}", paymentKey);
         } catch (AlreadyCanceledPaymentException e) {
-            // 대사 스케줄러가 먼저 Toss 취소 + 로컬 CANCELED 처리 완료한 경우
-            // Toss와 로컬 DB 모두 정상 취소 상태 → 수동 복구 불필요, Critical Alert 생략
+            // 대사가 먼저 취소를 끝냄, 알림 불필요
             log.info("[Auto-Cancel] 대사 스케줄러에 의해 이미 취소 처리됨. paymentKey: {}", paymentKey);
         } catch (Exception cancelException) {
-            // Auto-Cancel 실패 -> 이벤트 발행
             log.error("[Auto-Cancel 실패] 수동 복구 필요. paymentKey: {}, orderId: {}, amount: {}, 원인: {}, 취소실패원인: {}",
                     paymentKey, payment.getOrderId(), payment.getAmount(), cause.getMessage(), cancelException.getMessage());
 

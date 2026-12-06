@@ -142,7 +142,7 @@ class MoneyServiceTest {
             @DisplayName("정상 : 토스 승인 -> DB 처리 모두 성공")
             void processRechargeSuccess_HappyPath() {
                 // given
-                given(paymentService.findAndValidateForConfirmation(ORDER_ID, AMOUNT, member.getId()))
+                given(paymentService.findAndValidateForConfirmation(ORDER_ID, PAYMENT_KEY, AMOUNT, member.getId()))
                         .willReturn(pendingPayment);
                 given(paymentGatewayPort.confirmPayment(PAYMENT_KEY, ORDER_ID, AMOUNT))
                         .willReturn(confirmResult);
@@ -163,7 +163,7 @@ class MoneyServiceTest {
             @DisplayName("멱등성 복구 : 토스 기승인 건(클라이언트 재요청) 감지 시 조회 API로 복구하여 성공 처리")
             void processRechargeSuccess_AlreadyProcessedByToss_RecoversUsingInquiry() {
                 // given
-                given(paymentService.findAndValidateForConfirmation(ORDER_ID, AMOUNT, member.getId()))
+                given(paymentService.findAndValidateForConfirmation(ORDER_ID, PAYMENT_KEY, AMOUNT, member.getId()))
                         .willReturn(pendingPayment);
 
                 // 1. 토스가 이미 처리됨 (재요청)
@@ -173,14 +173,14 @@ class MoneyServiceTest {
                 // 2. 조회 API로 상태 확인
                 PaymentInquiryResult inquiryResult =
                         new PaymentInquiryResult(GatewayPaymentStatus.DONE, PAYMENT_KEY, ORDER_ID, AMOUNT, "카드", OffsetDateTime.now());
-                given(paymentGatewayPort.inquirePaymentByOrderId(ORDER_ID)).willReturn(inquiryResult);
+                given(paymentGatewayPort.inquirePayment(PAYMENT_KEY)).willReturn(inquiryResult);
 
                 // when
                 moneyService.processRechargeSuccess(PAYMENT_KEY, ORDER_ID, AMOUNT, member.getEmail());
 
                 // then
                 verify(paymentGatewayPort).confirmPayment(PAYMENT_KEY, ORDER_ID, AMOUNT);
-                verify(paymentGatewayPort).inquirePaymentByOrderId(ORDER_ID);
+                verify(paymentGatewayPort).inquirePayment(PAYMENT_KEY);
                 verify(moneyDepositorRetryFacade).deposit(anyLong(), anyLong(), any(PaymentConfirmResult.class));
                 verify(paymentGatewayPort, never()).cancelPayment(anyString(), anyString());
             }
@@ -195,7 +195,7 @@ class MoneyServiceTest {
             void processRechargeSuccess_AlreadyProcessed_ThrowsException() {
                 // given : PaymentService가 이미 처리된 Payment에 대해 예외 발생
                 // given
-                given(paymentService.findAndValidateForConfirmation(ORDER_ID, AMOUNT, member.getId()))
+                given(paymentService.findAndValidateForConfirmation(ORDER_ID, PAYMENT_KEY, AMOUNT, member.getId()))
                         .willThrow(new PaymentAlreadySuccessException());
 
                 // when, then
@@ -213,7 +213,7 @@ class MoneyServiceTest {
             void processRechargeSuccess_WrongOwner_ThrowsException() {
                 // given : PaymentService가 소유자 불일치 시 예외 발생
                 // given
-                given(paymentService.findAndValidateForConfirmation(ORDER_ID, AMOUNT, member.getId()))
+                given(paymentService.findAndValidateForConfirmation(ORDER_ID, PAYMENT_KEY, AMOUNT, member.getId()))
                         .willThrow(new IllegalArgumentException("Payment owner mismatch"));
 
                 // when, then
@@ -231,7 +231,7 @@ class MoneyServiceTest {
             void processRechargeSuccess_AmountMismatch_ThrowsException() {
                 // given : PaymentService가 금액 불일치 시 예외 발생
                 // given
-                given(paymentService.findAndValidateForConfirmation(ORDER_ID, AMOUNT, member.getId()))
+                given(paymentService.findAndValidateForConfirmation(ORDER_ID, PAYMENT_KEY, AMOUNT, member.getId()))
                         .willThrow(new IllegalArgumentException("Amount mismatch"));
 
                 // when, then
@@ -249,7 +249,7 @@ class MoneyServiceTest {
             void shouldPropagateRetryableExceptionWithoutCancel() {
                 // given: Toss에서 일시적 오류 (재시도 실패 후 전파됨)
                 // given
-                given(paymentService.findAndValidateForConfirmation(ORDER_ID, AMOUNT, member.getId()))
+                given(paymentService.findAndValidateForConfirmation(ORDER_ID, PAYMENT_KEY, AMOUNT, member.getId()))
                         .willReturn(pendingPayment);
                 given(paymentGatewayPort.confirmPayment(PAYMENT_KEY, ORDER_ID, AMOUNT))
                         .willThrow(new GatewayTransientException(new RuntimeException("service unavailable")));
@@ -268,7 +268,7 @@ class MoneyServiceTest {
             void processRechargeSuccess_DepositDetectsAlreadySuccess_ReturnsSuccessResponse() {
                 // given: Toss 승인 성공 후, deposit에서 이미 SUCCESS임을 감지
                 // given
-                given(paymentService.findAndValidateForConfirmation(ORDER_ID, AMOUNT, member.getId()))
+                given(paymentService.findAndValidateForConfirmation(ORDER_ID, PAYMENT_KEY, AMOUNT, member.getId()))
                         .willReturn(pendingPayment);
                 given(paymentGatewayPort.confirmPayment(PAYMENT_KEY, ORDER_ID, AMOUNT))
                         .willReturn(confirmResult);
@@ -294,7 +294,7 @@ class MoneyServiceTest {
             void shouldNotCancelWhenConfirmPaymentFails_InvalidCard() {
                 // given: Toss에서 카드 오류로 승인 거절
                 // given
-                given(paymentService.findAndValidateForConfirmation(ORDER_ID, AMOUNT, member.getId()))
+                given(paymentService.findAndValidateForConfirmation(ORDER_ID, PAYMENT_KEY, AMOUNT, member.getId()))
                         .willReturn(pendingPayment);
                 given(paymentGatewayPort.confirmPayment(PAYMENT_KEY, ORDER_ID, AMOUNT))
                         .willThrow(new TossInvalidCardInfoException());
@@ -313,7 +313,7 @@ class MoneyServiceTest {
             void shouldNotCancelWhenConfirmPaymentFails_NotEnoughBalance() {
                 // given: Toss에서 잔액 부족으로 승인 거절
                 // given
-                given(paymentService.findAndValidateForConfirmation(ORDER_ID, AMOUNT, member.getId()))
+                given(paymentService.findAndValidateForConfirmation(ORDER_ID, PAYMENT_KEY, AMOUNT, member.getId()))
                         .willReturn(pendingPayment);
                 given(paymentGatewayPort.confirmPayment(PAYMENT_KEY, ORDER_ID, AMOUNT))
                         .willThrow(new TossNotEnoughBalanceException());
@@ -333,7 +333,7 @@ class MoneyServiceTest {
                 // given: Toss 승인 성공, deposit에서 CANCELED 감지 (대사 스케줄러가 먼저 처리),
                 // Toss cancelPayment도 AlreadyCanceledPaymentException (대사 스케줄러가 Toss도 취소 완료)
                 // given
-                given(paymentService.findAndValidateForConfirmation(ORDER_ID, AMOUNT, member.getId()))
+                given(paymentService.findAndValidateForConfirmation(ORDER_ID, PAYMENT_KEY, AMOUNT, member.getId()))
                         .willReturn(pendingPayment);
                 given(paymentGatewayPort.confirmPayment(PAYMENT_KEY, ORDER_ID, AMOUNT))
                         .willReturn(confirmResult);
@@ -357,7 +357,7 @@ class MoneyServiceTest {
             void shouldPublishEventWhenAutoCancelFails() {
                 // given: Toss 승인 성공, DB 저장 실패, Auto-Cancel도 실패
                 // given
-                given(paymentService.findAndValidateForConfirmation(ORDER_ID, AMOUNT, member.getId()))
+                given(paymentService.findAndValidateForConfirmation(ORDER_ID, PAYMENT_KEY, AMOUNT, member.getId()))
                         .willReturn(pendingPayment);
                 given(paymentGatewayPort.confirmPayment(PAYMENT_KEY, ORDER_ID, AMOUNT))
                         .willReturn(confirmResult);

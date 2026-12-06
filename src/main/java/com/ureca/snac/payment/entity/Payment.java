@@ -75,6 +75,12 @@ public class Payment extends BaseTimeEntity {
                 .build();
     }
 
+    // 승인 결과를 모를 때도 토스에 상태를 물을 수 있게 승인 요청 전에 남김
+    public void recordPaymentKey(String paymentKey) {
+        validateNotTerminated();
+        this.paymentKey = Objects.requireNonNull(paymentKey);
+    }
+
     // 승인 완료
     public void complete(String paymentKey, PaymentMethod method, OffsetDateTime paidAt) {
         validateNotTerminated();
