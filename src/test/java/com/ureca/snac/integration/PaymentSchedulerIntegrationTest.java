@@ -73,24 +73,24 @@ class PaymentSchedulerIntegrationTest extends IntegrationTestSupport {
             scheduler.reconcileStalePayments();
 
             // then
-            verify(paymentGatewayPort, never()).inquirePaymentByOrderId(anyString());
+            verify(paymentGatewayPort, never()).inquirePayment(anyString());
         }
 
         @Test
         @DisplayName("성공 : Toss DONE -> 토스 취소 + 로컬 취소 + Payment CANCELED")
         void shouldCancelTossDonePayment() {
             // given
-            Payment stalePayment = createStalePendingPayment();
+            Payment stalePayment = createStalePendingPayment("pk_done");
             String orderId = stalePayment.getOrderId();
 
-            given(paymentGatewayPort.inquirePaymentByOrderId(orderId))
+            given(paymentGatewayPort.inquirePayment("pk_done"))
                     .willReturn(TossResponseFixture.createInquiryResult("pk_done", orderId, "DONE"));
 
             // when
             scheduler.reconcileStalePayments();
 
             // then
-            verify(paymentGatewayPort).cancelPayment(eq("pk_done"), anyString());
+            verify(paymentGatewayPort).cancelPaymentAttempt(eq("pk_done"), anyString(), anyString());
 
             Payment result = paymentRepository.findById(stalePayment.getId()).orElseThrow();
             assertThat(result.getStatus()).isEqualTo(PaymentStatus.CANCELED);
@@ -100,30 +100,30 @@ class PaymentSchedulerIntegrationTest extends IntegrationTestSupport {
         @DisplayName("성공 : Toss CANCELED -> 로컬만 취소")
         void shouldCancelLocallyForCanceledToss() {
             // given
-            Payment stalePayment = createStalePendingPayment();
+            Payment stalePayment = createStalePendingPayment("pk_canceled");
             String orderId = stalePayment.getOrderId();
 
-            given(paymentGatewayPort.inquirePaymentByOrderId(orderId))
+            given(paymentGatewayPort.inquirePayment("pk_canceled"))
                     .willReturn(TossResponseFixture.createInquiryResult("pk_canceled", orderId, "CANCELED"));
 
             // when
             scheduler.reconcileStalePayments();
 
             // then: Toss cancel 미호출
-            verify(paymentGatewayPort, never()).cancelPayment(anyString(), anyString());
+            verify(paymentGatewayPort, never()).cancelPaymentAttempt(anyString(), anyString(), anyString());
 
             Payment result = paymentRepository.findById(stalePayment.getId()).orElseThrow();
             assertThat(result.getStatus()).isEqualTo(PaymentStatus.CANCELED);
         }
 
         @Test
-        @DisplayName("성공 : Toss 기록 없음(ExternalApiException) -> 로컬만 취소")
+        @DisplayName("성공 : Toss 기록 없음 + 승인 마감 지남 -> 로컬만 취소")
         void shouldCancelLocallyWhenTossNotFound() {
             // given
-            Payment stalePayment = createStalePendingPayment();
-            String orderId = stalePayment.getOrderId();
+            Payment stalePayment = createStalePendingPayment("pk_notfound");
+            setCreatedAt(stalePayment.getId(), 41);
 
-            given(paymentGatewayPort.inquirePaymentByOrderId(orderId))
+            given(paymentGatewayPort.inquirePayment("pk_notfound"))
                     .willThrow(new PaymentNotFoundException());
 
             // when
@@ -138,10 +138,9 @@ class PaymentSchedulerIntegrationTest extends IntegrationTestSupport {
         @DisplayName("스킵 : Toss 조회 TossRetryableException -> PENDING 유지")
         void shouldSkipOnRetryableInquiry() {
             // given
-            Payment stalePayment = createStalePendingPayment();
-            String orderId = stalePayment.getOrderId();
+            Payment stalePayment = createStalePendingPayment("pk_retry");
 
-            given(paymentGatewayPort.inquirePaymentByOrderId(orderId))
+            given(paymentGatewayPort.inquirePayment("pk_retry"))
                     .willThrow(new GatewayTransientException(new RuntimeException("timeout")));
 
             // when
@@ -156,10 +155,10 @@ class PaymentSchedulerIntegrationTest extends IntegrationTestSupport {
         @DisplayName("스킵 : Toss IN_PROGRESS -> PENDING 유지")
         void shouldSkipInProgressTossPayment() {
             // given
-            Payment stalePayment = createStalePendingPayment();
+            Payment stalePayment = createStalePendingPayment("pk_progress");
             String orderId = stalePayment.getOrderId();
 
-            given(paymentGatewayPort.inquirePaymentByOrderId(orderId))
+            given(paymentGatewayPort.inquirePayment("pk_progress"))
                     .willReturn(TossResponseFixture.createInquiryResult("pk_progress", orderId, "IN_PROGRESS"));
 
             // when
@@ -174,13 +173,13 @@ class PaymentSchedulerIntegrationTest extends IntegrationTestSupport {
         @DisplayName("성공 : Toss DONE + ALREADY_CANCELED -> 로컬 취소 진행")
         void shouldCancelLocallyWhenTossAlreadyCanceled() {
             // given
-            Payment stalePayment = createStalePendingPayment();
+            Payment stalePayment = createStalePendingPayment("pk_already");
             String orderId = stalePayment.getOrderId();
 
-            given(paymentGatewayPort.inquirePaymentByOrderId(orderId))
+            given(paymentGatewayPort.inquirePayment("pk_already"))
                     .willReturn(TossResponseFixture.createInquiryResult("pk_already", orderId, "DONE"));
             doThrow(new AlreadyCanceledPaymentException())
-                    .when(paymentGatewayPort).cancelPayment(eq("pk_already"), anyString());
+                    .when(paymentGatewayPort).cancelPaymentAttempt(eq("pk_already"), anyString(), anyString());
 
             // when
             scheduler.reconcileStalePayments();
@@ -211,7 +210,7 @@ class PaymentSchedulerIntegrationTest extends IntegrationTestSupport {
             // -> 결국 inquire 미호출
             scheduler.reconcileStalePayments();
 
-            verify(paymentGatewayPort, never()).inquirePaymentByOrderId(anyString());
+            verify(paymentGatewayPort, never()).inquirePayment(anyString());
         }
     }
 
@@ -226,14 +225,14 @@ class PaymentSchedulerIntegrationTest extends IntegrationTestSupport {
             Payment stalePayment = createStaleCancelRequestedPayment();
             String orderId = stalePayment.getOrderId();
 
-            given(paymentGatewayPort.inquirePaymentByOrderId(orderId))
-                    .willReturn(TossResponseFixture.createInquiryResult("pk_cr_done", orderId, "DONE"));
+            given(paymentGatewayPort.inquirePayment(stalePayment.getPaymentKey()))
+                    .willReturn(TossResponseFixture.createInquiryResult(stalePayment.getPaymentKey(), orderId, "DONE"));
 
             // when
             scheduler.reconcileStalePayments();
 
             // then: payment.getPaymentKey() (DB에 저장된 키)로 취소 호출
-            verify(paymentGatewayPort).cancelPayment(eq(stalePayment.getPaymentKey()), anyString());
+            verify(paymentGatewayPort).cancelPaymentAttempt(eq(stalePayment.getPaymentKey()), anyString(), anyString());
 
             Payment result = paymentRepository.findById(stalePayment.getId()).orElseThrow();
             assertThat(result.getStatus()).isEqualTo(PaymentStatus.CANCELED);
@@ -250,14 +249,14 @@ class PaymentSchedulerIntegrationTest extends IntegrationTestSupport {
             Payment stalePayment = createStaleCancelRequestedPayment();
             String orderId = stalePayment.getOrderId();
 
-            given(paymentGatewayPort.inquirePaymentByOrderId(orderId))
-                    .willReturn(TossResponseFixture.createInquiryResult("pk_cr_canceled", orderId, "CANCELED"));
+            given(paymentGatewayPort.inquirePayment(stalePayment.getPaymentKey()))
+                    .willReturn(TossResponseFixture.createInquiryResult(stalePayment.getPaymentKey(), orderId, "CANCELED"));
 
             // when
             scheduler.reconcileStalePayments();
 
             // then: Toss cancel 미호출
-            verify(paymentGatewayPort, never()).cancelPayment(anyString(), anyString());
+            verify(paymentGatewayPort, never()).cancelPaymentAttempt(anyString(), anyString(), anyString());
 
             Payment result = paymentRepository.findById(stalePayment.getId()).orElseThrow();
             assertThat(result.getStatus()).isEqualTo(PaymentStatus.CANCELED);
@@ -293,20 +292,20 @@ class PaymentSchedulerIntegrationTest extends IntegrationTestSupport {
         return paymentRepository.findById(payment.getId()).orElseThrow();
     }
 
-    private Payment createStalePendingPayment() {
+    // 승인 요청이 시작돼 paymentKey가 남고 30분 동안 멈춘 결제
+    private Payment createStalePendingPayment(String paymentKey) {
         MoneyRechargePreparedResponse prepared = moneyService.prepareRecharge(
                 new MoneyRechargeRequest(RECHARGE_AMOUNT), member.getEmail());
 
         Payment payment = paymentRepository.findByOrderId(prepared.orderId()).orElseThrow();
-
-        // createdAt을 과거로 설정 (stale threshold: 10분)
-        setStaleCreatedAt(payment.getId());
+        jdbcTemplate.update("UPDATE payment SET payment_key = ? WHERE payment_id = ?", paymentKey, payment.getId());
+        setCreatedAt(payment.getId(), 30);
 
         return paymentRepository.findById(payment.getId()).orElseThrow();
     }
 
-    private void setStaleCreatedAt(Long paymentId) {
-        LocalDateTime pastTime = LocalDateTime.now().minusMinutes(30);
+    private void setCreatedAt(Long paymentId, int minutesAgo) {
+        LocalDateTime pastTime = LocalDateTime.now().minusMinutes(minutesAgo);
         jdbcTemplate.update(
                 "UPDATE payment SET created_at = ?, updated_at = ? WHERE payment_id = ?",
                 pastTime, pastTime, paymentId);

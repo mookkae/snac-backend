@@ -8,6 +8,7 @@ import com.ureca.snac.payment.entity.Payment;
 import com.ureca.snac.payment.entity.PaymentStatus;
 import com.ureca.snac.payment.port.out.PaymentGatewayPort;
 import com.ureca.snac.payment.port.out.dto.PaymentCancelResult;
+import com.ureca.snac.payment.port.out.exception.GatewayTransientException;
 import com.ureca.snac.common.BaseCode;
 import com.ureca.snac.common.exception.ExternalApiException;
 import com.ureca.snac.payment.scheduler.PaymentReconciliationScheduler;
@@ -28,6 +29,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
@@ -95,6 +97,7 @@ class PaymentReconciliationOverlapIntegrationTest extends IntegrationTestSupport
         charge.get(30, TimeUnit.SECONDS);
 
         // then : 토스 환불은 나가지 않았고, 충전이 반영됐다
+        verify(paymentGatewayPort, never()).cancelPaymentAttempt(anyString(), anyString(), anyString());
         verify(paymentGatewayPort, never()).cancelPayment(anyString(), anyString());
         Payment result = paymentRepository.findByOrderId(orderId).orElseThrow();
         assertThat(result.getStatus()).isEqualTo(PaymentStatus.SUCCESS);
@@ -122,7 +125,7 @@ class PaymentReconciliationOverlapIntegrationTest extends IntegrationTestSupport
         charge.get(30, TimeUnit.SECONDS);
 
         // then : 환불됐고, 머니는 들어오지 않았다
-        verify(paymentGatewayPort, atLeastOnce()).cancelPayment(anyString(), anyString());
+        verify(paymentGatewayPort, atLeastOnce()).cancelPaymentAttempt(anyString(), anyString(), anyString());
         Payment result = paymentRepository.findByOrderId(orderId).orElseThrow();
         assertThat(result.getStatus()).isEqualTo(PaymentStatus.CANCELED);
         assertThat(balance()).isZero();
@@ -134,10 +137,14 @@ class PaymentReconciliationOverlapIntegrationTest extends IntegrationTestSupport
         // given : 승인 응답을 못 받은 채 남은 결제, 토스상으로는 승인됨
         String orderId = prepareAgedOrder();
         String paymentKey = "pk_" + orderId;
-        given(paymentGatewayPort.inquirePaymentByOrderId(orderId))
+        given(paymentGatewayPort.confirmPayment(anyString(), anyString(), anyLong()))
+                .willThrow(new GatewayTransientException(new RuntimeException("timeout")));
+        assertThatThrownBy(() -> moneyService.processRechargeSuccess(paymentKey, orderId, AMOUNT, member.getEmail()));
+        jdbcTemplate.update("UPDATE payment SET updated_at = ? WHERE order_id = ?", LocalDateTime.now().minusMinutes(1), orderId);
+        given(paymentGatewayPort.inquirePayment(paymentKey))
                 .willReturn(TossResponseFixture.createInquiryResult(paymentKey, orderId, "DONE"));
         // given : 첫 환불은 토스 오류, 다음 환불은 성공
-        given(paymentGatewayPort.cancelPayment(anyString(), anyString()))
+        given(paymentGatewayPort.cancelPaymentAttempt(anyString(), anyString(), anyString()))
                 .willThrow(new ExternalApiException(BaseCode.PAYMENT_GATEWAY_API_ERROR, "토스 오류"))
                 .willReturn(new PaymentCancelResult(paymentKey, AMOUNT, OffsetDateTime.now(), "대사"));
 
@@ -165,9 +172,11 @@ class PaymentReconciliationOverlapIntegrationTest extends IntegrationTestSupport
                     Thread.sleep(confirmResponseDelayMs);
                     return TossResponseFixture.createConfirmResult(paymentKey);
                 });
-        given(paymentGatewayPort.inquirePaymentByOrderId(orderId))
+        given(paymentGatewayPort.inquirePayment(paymentKey))
                 .willReturn(TossResponseFixture.createInquiryResult(paymentKey, orderId, "DONE"));
         given(paymentGatewayPort.cancelPayment(anyString(), anyString()))
+                .willReturn(new PaymentCancelResult(paymentKey, AMOUNT, OffsetDateTime.now(), "대사"));
+        given(paymentGatewayPort.cancelPaymentAttempt(anyString(), anyString(), anyString()))
                 .willReturn(new PaymentCancelResult(paymentKey, AMOUNT, OffsetDateTime.now(), "대사"));
     }
 

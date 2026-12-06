@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 /** 결제 한 건을 토스 상태에 맞춰 마무리 */
 @Slf4j
@@ -24,8 +25,8 @@ import java.time.LocalDateTime;
 @RequiredArgsConstructor
 public class PaymentReconciliationOrchestrator {
 
-    // 이 안에서는 사용자가 아직 결제창에 있을 수 있음
-    public static final long TOSS_PAYMENT_VALID_MINUTES = 30;
+    // 결제창 인증 30분 + 인증 뒤 승인 10분이 지나면 토스는 승인하지 않음
+    public static final long APPROVAL_DEADLINE_MINUTES = 40;
 
     private final PaymentGatewayPort paymentGatewayPort;
     private final PaymentInternalService paymentInternalService;
@@ -47,21 +48,32 @@ public class PaymentReconciliationOrchestrator {
 
     private void reconcilePending(Payment payment) {
         String orderId = payment.getOrderId();
+        // 승인 요청이 오지 않은 주문서는 토스에 물을 키가 없음
+        if (payment.getPaymentKey() == null) {
+            expireAfterApprovalDeadline(payment, "승인 요청 없음");
+            return;
+        }
 
         PaymentInquiryResult inquiryResult;
         try {
-            inquiryResult = paymentGatewayPort.inquirePaymentByOrderId(orderId);
+            inquiryResult = paymentGatewayPort.inquirePayment(payment.getPaymentKey());
         } catch (GatewayTransientException e) {
             log.warn("[대사] PENDING 토스 조회 일시적 오류, 다음 주기에 재시도. orderId: {}", orderId);
             defer(payment);
             return;
         } catch (PaymentNotFoundException e) {
-            handleTossNotFound(payment);
+            expireAfterApprovalDeadline(payment, "토스 결제 기록 없음");
             return;
         } catch (ExternalApiException e) {
             log.warn("[대사] 토스 조회 분류 불가 오류, 다음 주기 재시도. orderId: {}, error: {}",
                     orderId, e.getMessage());
             defer(payment);
+            return;
+        }
+
+        if (!inquiryResult.isFor(orderId)) {
+            logOtherOrder(orderId, inquiryResult);
+            expireAfterApprovalDeadline(payment, "토스 결제 주문번호 불일치");
             return;
         }
 
@@ -72,23 +84,29 @@ public class PaymentReconciliationOrchestrator {
             paymentInternalService.cancelPendingPayment(payment.getId(),
                     "대사: 토스 상태 " + inquiryResult.status() + " (orderId: " + orderId + ")");
         } else {
-            log.info("[대사] 토스 결제 진행 중 상태({}). 스킵. orderId: {}", inquiryResult.status(), orderId);
-            defer(payment);
+            // 승인 마감 뒤에도 IN_PROGRESS로 남을 수 있어 시간으로 끊음
+            expireAfterApprovalDeadline(payment, "토스 상태 " + inquiryResult.status());
         }
     }
 
-    /** 토스에 기록 없음: 유효 시간이 지났을 때만 로컬 취소 */
-    private void handleTossNotFound(Payment payment) {
+    /** 승인 마감이 지났으면 로컬 취소, 아니면 다음 주기로 */
+    private void expireAfterApprovalDeadline(Payment payment, String reason) {
         String orderId = payment.getOrderId();
-        LocalDateTime expiresAt = payment.getCreatedAt().plusMinutes(TOSS_PAYMENT_VALID_MINUTES);
-        if (LocalDateTime.now(clock).isBefore(expiresAt)) {
-            log.info("[대사] 토스에 결제 기록 없음. 결제 유효 시간 전이라 스킵. orderId: {}", orderId);
+        LocalDateTime deadline = payment.getCreatedAt().plusMinutes(APPROVAL_DEADLINE_MINUTES);
+        if (LocalDateTime.now(clock).isBefore(deadline)) {
+            log.info("[대사] {}. 승인 마감 전이라 스킵. orderId: {}", reason, orderId);
             defer(payment);
             return;
         }
-        log.info("[대사] 토스에 결제 기록 없음. 로컬 취소 진행. orderId: {}", orderId);
+        log.info("[대사] {}. 승인 마감이 지나 로컬 취소 진행. orderId: {}", reason, orderId);
         paymentInternalService.cancelPendingPayment(payment.getId(),
-                "대사: 토스 결제 기록 없음 (orderId: " + orderId + ")");
+                "대사: " + reason + ", 승인 마감 지남 (orderId: " + orderId + ")");
+    }
+
+    // 결과를 쓰지 않고 남겨 미확정·취소 대기 알림이 사람에게 넘김
+    private void logOtherOrder(String orderId, PaymentInquiryResult inquiryResult) {
+        log.error("[대사] 조회한 결제의 주문번호가 다름. 토스 결과를 쓰지 않음. orderId: {}, 조회 orderId: {}",
+                orderId, inquiryResult.orderId());
     }
 
     private void defer(Payment payment) {
@@ -106,7 +124,7 @@ public class PaymentReconciliationOrchestrator {
 
         PaymentInquiryResult inquiryResult;
         try {
-            inquiryResult = paymentGatewayPort.inquirePaymentByOrderId(orderId);
+            inquiryResult = paymentGatewayPort.inquirePayment(payment.getPaymentKey());
         } catch (GatewayTransientException e) {
             log.warn("[대사] CANCEL_REQUESTED 토스 조회 일시적 오류, 다음 주기에 재시도. orderId: {}", orderId);
             defer(payment);
@@ -120,6 +138,12 @@ public class PaymentReconciliationOrchestrator {
             return;
         }
 
+        if (!inquiryResult.isFor(orderId)) {
+            logOtherOrder(orderId, inquiryResult);
+            defer(payment);
+            return;
+        }
+
         if (inquiryResult.isDone()) {
             // 토스 취소 전 차지, 요청이 먼저 끝냈으면 물러남
             if (payment.getStatus() == PaymentStatus.CANCEL_REQUESTED
@@ -128,7 +152,7 @@ public class PaymentReconciliationOrchestrator {
                 return;
             }
             try {
-                paymentGatewayPort.cancelPayment(paymentKey, cancelReason);
+                paymentGatewayPort.cancelPaymentAttempt(paymentKey, cancelReason, UUID.randomUUID().toString());
             } catch (GatewayTransientException e) {
                 log.warn("[대사] CANCEL_REQUESTED 토스 취소 일시적 오류, 다음 주기에 재시도. paymentKey: {}", paymentKey);
                 defer(payment, PaymentStatus.CANCEL_RECONCILING);
@@ -188,7 +212,7 @@ public class PaymentReconciliationOrchestrator {
 
         PaymentInquiryResult inquiryResult;
         try {
-            inquiryResult = paymentGatewayPort.inquirePaymentByOrderId(orderId);
+            inquiryResult = paymentGatewayPort.inquirePayment(payment.getPaymentKey());
         } catch (GatewayTransientException e) {
             log.warn("[대사] RECONCILING 토스 조회 일시적 오류, 다음 주기에 재시도. orderId: {}", orderId);
             defer(payment);
@@ -196,6 +220,12 @@ public class PaymentReconciliationOrchestrator {
         } catch (PaymentNotFoundException | ExternalApiException e) {
             log.warn("[대사] RECONCILING 토스 조회 오류, 다음 주기 재시도. orderId: {}, error: {}",
                     orderId, e.getMessage());
+            defer(payment);
+            return;
+        }
+
+        if (!inquiryResult.isFor(orderId)) {
+            logOtherOrder(orderId, inquiryResult);
             defer(payment);
             return;
         }
@@ -213,10 +243,10 @@ public class PaymentReconciliationOrchestrator {
     }
 
     private void refundAndCancelLocally(Payment payment, String paymentKey) {
-        String cancelReason = "대사: JVM 크래시 후 미반영 결제 자동 환불 (orderId: " + payment.getOrderId() + ")";
+        String cancelReason = "대사: 토스 승인됐으나 머니 미반영, 자동 환불 (orderId: " + payment.getOrderId() + ")";
 
         try {
-            paymentGatewayPort.cancelPayment(paymentKey, cancelReason);
+            paymentGatewayPort.cancelPaymentAttempt(paymentKey, cancelReason, UUID.randomUUID().toString());
         } catch (GatewayTransientException e) {
             log.warn("[대사] RECONCILING 토스 취소 일시적 오류, 다음 주기에 재시도. paymentKey: {}", paymentKey);
             return;

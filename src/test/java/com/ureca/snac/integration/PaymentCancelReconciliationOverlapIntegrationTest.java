@@ -25,7 +25,6 @@ import java.time.OffsetDateTime;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -76,19 +75,17 @@ class PaymentCancelReconciliationOverlapIntegrationTest extends IntegrationTestS
         CountDownLatch requestCancelArrived = new CountDownLatch(1);
         CountDownLatch reconcileInquiryArrived = new CountDownLatch(1);
         AtomicReference<CompletableFuture<Void>> request = new AtomicReference<>();
-        AtomicInteger cancelCalls = new AtomicInteger();
 
-        // given : 요청의 취소는 대사 조회 뒤 거절, 다음 취소는 성공
+        // given : 요청의 취소는 대사 조회 뒤 거절, 대사의 취소는 성공
         given(paymentGatewayPort.cancelPayment(eq(payment.getPaymentKey()), anyString())).willAnswer(inv -> {
-            if (cancelCalls.incrementAndGet() == 1) {
-                requestCancelArrived.countDown();
-                reconcileInquiryArrived.await(WAIT_SECONDS, TimeUnit.SECONDS);
-                throw new GatewayNotCancelableException();
-            }
-            return canceled();
+            requestCancelArrived.countDown();
+            reconcileInquiryArrived.await(WAIT_SECONDS, TimeUnit.SECONDS);
+            throw new GatewayNotCancelableException();
         });
+        given(paymentGatewayPort.cancelPaymentAttempt(eq(payment.getPaymentKey()), anyString(), anyString()))
+                .willReturn(canceled());
         // given : 대사 조회 답은 요청이 끝난 뒤
-        given(paymentGatewayPort.inquirePaymentByOrderId(payment.getOrderId())).willAnswer(inv -> {
+        given(paymentGatewayPort.inquirePayment(payment.getPaymentKey())).willAnswer(inv -> {
             reconcileInquiryArrived.countDown();
             waitQuietly(request.get());
             return TossResponseFixture.createInquiryResult(payment.getPaymentKey(), payment.getOrderId(), "DONE");
@@ -102,6 +99,7 @@ class PaymentCancelReconciliationOverlapIntegrationTest extends IntegrationTestS
 
         // then : 토스 취소는 요청 것 한 번
         verify(paymentGatewayPort, times(1)).cancelPayment(anyString(), anyString());
+        verify(paymentGatewayPort, never()).cancelPaymentAttempt(anyString(), anyString(), anyString());
         assertThat(status()).isEqualTo(PaymentStatus.SUCCESS);
         assertThat(balance()).isEqualTo(AMOUNT);
         assertThat(frozen()).isZero();
@@ -114,20 +112,20 @@ class PaymentCancelReconciliationOverlapIntegrationTest extends IntegrationTestS
         CountDownLatch requestCancelArrived = new CountDownLatch(1);
         CountDownLatch reconcileCancelArrived = new CountDownLatch(1);
         AtomicReference<CompletableFuture<Void>> request = new AtomicReference<>();
-        AtomicInteger cancelCalls = new AtomicInteger();
 
         // given : 요청의 취소는 대사 취소 뒤 거절, 대사 취소는 요청이 끝난 뒤 성공
         given(paymentGatewayPort.cancelPayment(eq(payment.getPaymentKey()), anyString())).willAnswer(inv -> {
-            if (cancelCalls.incrementAndGet() == 1) {
-                requestCancelArrived.countDown();
-                reconcileCancelArrived.await(WAIT_SECONDS, TimeUnit.SECONDS);
-                throw new GatewayNotCancelableException();
-            }
-            reconcileCancelArrived.countDown();
-            waitQuietly(request.get());
-            return canceled();
+            requestCancelArrived.countDown();
+            reconcileCancelArrived.await(WAIT_SECONDS, TimeUnit.SECONDS);
+            throw new GatewayNotCancelableException();
         });
-        given(paymentGatewayPort.inquirePaymentByOrderId(payment.getOrderId()))
+        given(paymentGatewayPort.cancelPaymentAttempt(eq(payment.getPaymentKey()), anyString(), anyString()))
+                .willAnswer(inv -> {
+                    reconcileCancelArrived.countDown();
+                    waitQuietly(request.get());
+                    return canceled();
+                });
+        given(paymentGatewayPort.inquirePayment(payment.getPaymentKey()))
                 .willReturn(TossResponseFixture.createInquiryResult(payment.getPaymentKey(), payment.getOrderId(), "DONE"));
 
         // when
@@ -137,7 +135,8 @@ class PaymentCancelReconciliationOverlapIntegrationTest extends IntegrationTestS
         waitQuietly(request.get());
 
         // then : 대사 결과대로 취소
-        verify(paymentGatewayPort, times(2)).cancelPayment(anyString(), anyString());
+        verify(paymentGatewayPort, times(1)).cancelPayment(anyString(), anyString());
+        verify(paymentGatewayPort, times(1)).cancelPaymentAttempt(anyString(), anyString(), anyString());
         assertThat(status()).isEqualTo(PaymentStatus.CANCELED);
         assertThat(balance()).isZero();
         assertThat(frozen()).isZero();
@@ -148,14 +147,14 @@ class PaymentCancelReconciliationOverlapIntegrationTest extends IntegrationTestS
     void scenario3_1_claimedCancelCompletedWhenTossCanceled() {
         // given
         leaveClaimedByReconcile();
-        given(paymentGatewayPort.inquirePaymentByOrderId(payment.getOrderId()))
+        given(paymentGatewayPort.inquirePayment(payment.getPaymentKey()))
                 .willReturn(TossResponseFixture.createInquiryResult(payment.getPaymentKey(), payment.getOrderId(), "CANCELED"));
 
         // when
         scheduler.reconcileStalePayments();
 
         // then
-        verify(paymentGatewayPort, never()).cancelPayment(anyString(), anyString());
+        verify(paymentGatewayPort, never()).cancelPaymentAttempt(anyString(), anyString(), anyString());
         assertThat(status()).isEqualTo(PaymentStatus.CANCELED);
         assertThat(balance()).isZero();
         assertThat(frozen()).isZero();
@@ -166,15 +165,16 @@ class PaymentCancelReconciliationOverlapIntegrationTest extends IntegrationTestS
     void scenario3_2_claimedCancelRetriedWhenTossDone() {
         // given
         leaveClaimedByReconcile();
-        given(paymentGatewayPort.inquirePaymentByOrderId(payment.getOrderId()))
+        given(paymentGatewayPort.inquirePayment(payment.getPaymentKey()))
                 .willReturn(TossResponseFixture.createInquiryResult(payment.getPaymentKey(), payment.getOrderId(), "DONE"));
-        given(paymentGatewayPort.cancelPayment(eq(payment.getPaymentKey()), anyString())).willReturn(canceled());
+        given(paymentGatewayPort.cancelPaymentAttempt(eq(payment.getPaymentKey()), anyString(), anyString()))
+                .willReturn(canceled());
 
         // when
         scheduler.reconcileStalePayments();
 
         // then
-        verify(paymentGatewayPort, times(1)).cancelPayment(anyString(), anyString());
+        verify(paymentGatewayPort, times(1)).cancelPaymentAttempt(anyString(), anyString(), anyString());
         assertThat(status()).isEqualTo(PaymentStatus.CANCELED);
         assertThat(balance()).isZero();
         assertThat(frozen()).isZero();
