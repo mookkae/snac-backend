@@ -1,0 +1,197 @@
+package com.ureca.snac.support;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * 진짜 토스 테스트 환경에서 잰 답을 돌려주는 가짜 토스
+ * <ul>
+ *   <li>주문번호 조회는 결제위젯 시크릿 키로 막혀 늘 404 NOT_FOUND_MERCHANT</li>
+ *   <li>paymentKey 조회는 결제 상태를 돌려줌</li>
+ *   <li>같은 멱등키면 첫 응답을 다시 줌</li>
+ *   <li>이미 취소된 결제를 새 키로 취소하면 400 ALREADY_CANCELED_PAYMENT</li>
+ *   <li>승인 안 된 결제를 취소하면 403 NOT_CANCELABLE_PAYMENT</li>
+ * </ul>
+ */
+public class FakeTossServer {
+
+    public enum Confirm {
+        /** 승인하고 200 */
+        APPROVE,
+        /** 승인했는데 응답은 500 */
+        APPROVE_BUT_FAIL,
+        /** 승인하지 않고 500 */
+        FAIL,
+        /** 이미 승인된 결제라 400 ALREADY_PROCESSED_PAYMENT */
+        ALREADY_PROCESSED
+    }
+
+    private static final String FAILED = "{\"code\":\"FAILED_INTERNAL_SYSTEM_PROCESSING\",\"message\":\"내부 시스템 처리 작업이 실패했습니다.\"}";
+
+    private final HttpServer server;
+    private final Map<String, String> statusByOrder = new ConcurrentHashMap<>();
+    private final Map<String, Confirm> confirmByOrder = new ConcurrentHashMap<>();
+    private final Map<String, Integer> storedCode = new ConcurrentHashMap<>();
+    private final Map<String, String> storedBody = new ConcurrentHashMap<>();
+    private final AtomicInteger cancelCalls = new AtomicInteger();
+    private final AtomicInteger executedCancels = new AtomicInteger();
+    private final AtomicInteger requests = new AtomicInteger();
+    private volatile int failFirstCancels = 0;
+
+    public FakeTossServer() {
+        try {
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.setExecutor(Executors.newCachedThreadPool());
+            server.createContext("/", this::handle);
+            server.start();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    public String url() {
+        return "http://127.0.0.1:" + server.getAddress().getPort() + "/";
+    }
+
+    public void reset() {
+        statusByOrder.clear();
+        confirmByOrder.clear();
+        storedCode.clear();
+        storedBody.clear();
+        cancelCalls.set(0);
+        executedCancels.set(0);
+        requests.set(0);
+        failFirstCancels = 0;
+    }
+
+    /** 결제창 인증까지 마친 결제(IN_PROGRESS)와 승인 요청에 줄 답 */
+    public void authenticated(String orderId, Confirm confirm) {
+        statusByOrder.put(orderId, "IN_PROGRESS");
+        confirmByOrder.put(orderId, confirm);
+    }
+
+    /** 이미 승인된 결제(DONE) */
+    public void approved(String orderId) {
+        statusByOrder.put(orderId, "DONE");
+    }
+
+    public void failFirstCancels(int count) {
+        failFirstCancels = count;
+    }
+
+    public String status(String orderId) {
+        return statusByOrder.get(orderId);
+    }
+
+    public int executedCancels() {
+        return executedCancels.get();
+    }
+
+    public int requests() {
+        return requests.get();
+    }
+
+    public static String paymentKeyOf(String orderId) {
+        return "pk_" + orderId;
+    }
+
+    private void handle(HttpExchange exchange) throws IOException {
+        requests.incrementAndGet();
+        String path = exchange.getRequestURI().getPath();
+        String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        String key = exchange.getRequestHeaders().getFirst("Idempotency-Key");
+        // 장애 구간은 재생된 호출까지 센다
+        int cancelCall = path.endsWith("/cancel") ? cancelCalls.incrementAndGet() : 0;
+        int code;
+        String response;
+        if (key != null && storedCode.containsKey(key)) {
+            code = storedCode.get(key);
+            response = storedBody.get(key);
+        } else if (path.equals("/v1/payments/confirm")) {
+            String orderId = body.replaceAll(".*\"orderId\"\\s*:\\s*\"([^\"]+)\".*", "$1");
+            Confirm confirm = confirmByOrder.getOrDefault(orderId, Confirm.APPROVE);
+            if (confirm == Confirm.ALREADY_PROCESSED) {
+                statusByOrder.put(orderId, "DONE");
+                code = 400;
+                response = "{\"code\":\"ALREADY_PROCESSED_PAYMENT\",\"message\":\"이미 처리된 결제 입니다.\"}";
+            } else if (confirm == Confirm.FAIL) {
+                code = 500;
+                response = FAILED;
+            } else {
+                statusByOrder.put(orderId, "DONE");
+                code = confirm == Confirm.APPROVE ? 200 : 500;
+                response = code == 200 ? payment(orderId) : FAILED;
+            }
+            store(key, code, response);
+        } else if (path.startsWith("/v1/payments/orders/")) {
+            code = 404;
+            response = "{\"code\":\"NOT_FOUND_MERCHANT\",\"message\":\"존재하지 않는 상점 정보 입니다.\"}";
+        } else if (path.endsWith("/cancel")) {
+            String orderId = path.replace("/v1/payments/pk_", "").replace("/cancel", "");
+            String status = statusByOrder.get(orderId);
+            if ("CANCELED".equals(status)) {
+                code = 400;
+                response = "{\"code\":\"ALREADY_CANCELED_PAYMENT\",\"message\":\"이미 취소된 결제 입니다.\"}";
+            } else if (!"DONE".equals(status)) {
+                code = 403;
+                response = "{\"code\":\"NOT_CANCELABLE_PAYMENT\",\"message\":\"취소 할 수 없는 결제 입니다.\"}";
+            } else if (cancelCall <= failFirstCancels) {
+                code = 500;
+                response = FAILED;
+            } else {
+                statusByOrder.put(orderId, "CANCELED");
+                executedCancels.incrementAndGet();
+                code = 200;
+                response = payment(orderId);
+            }
+            store(key, code, response);
+        } else if (path.startsWith("/v1/payments/pk_")) {
+            String orderId = path.substring("/v1/payments/pk_".length());
+            if (statusByOrder.containsKey(orderId)) {
+                code = 200;
+                response = payment(orderId);
+            } else {
+                code = 404;
+                response = "{\"code\":\"NOT_FOUND_PAYMENT\",\"message\":\"존재하지 않는 결제 정보 입니다.\"}";
+            }
+        } else {
+            code = 404;
+            response = "{\"code\":\"NOT_FOUND\",\"message\":\"없음\"}";
+        }
+        byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().add("Content-Type", "application/json");
+        exchange.sendResponseHeaders(code, bytes.length);
+        try (OutputStream os = exchange.getResponseBody()) {
+            os.write(bytes);
+        }
+    }
+
+    private void store(String key, int code, String response) {
+        if (key != null) {
+            storedCode.put(key, code);
+            storedBody.put(key, response);
+        }
+    }
+
+    private String payment(String orderId) {
+        String status = statusByOrder.get(orderId);
+        String json = "{\"paymentKey\":\"" + paymentKeyOf(orderId) + "\",\"orderId\":\"" + orderId
+                + "\",\"status\":\"" + status + "\",\"method\":\"카드\",\"totalAmount\":10000";
+        if (!"IN_PROGRESS".equals(status) && !"EXPIRED".equals(status)) {
+            json += ",\"approvedAt\":\"2026-12-06T10:00:00+09:00\"";
+        }
+        if ("CANCELED".equals(status)) {
+            json += ",\"cancels\":[{\"cancelAmount\":10000,\"cancelReason\":\"취소\",\"canceledAt\":\"2026-12-06T10:01:00+09:00\"}]";
+        }
+        return json + "}";
+    }
+}
