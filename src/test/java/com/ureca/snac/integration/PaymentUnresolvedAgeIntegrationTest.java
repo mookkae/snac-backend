@@ -85,8 +85,8 @@ class PaymentUnresolvedAgeIntegrationTest extends IntegrationTestSupport {
     @Test
     @DisplayName("시나리오 3 : 정상 결제가 미확정으로 머물 수 있는 가장 긴 나이를 낸다")
     void scenario3_expectedMaxAge() {
-        // 토스 유효 30분 + 기준 5분 + 주기 5분 = 40분
-        assertThat(gauge(EXPECTED_MAX_METRIC)).isEqualTo(2400.0);
+        // 승인 마감 40분 + 기준 5분 + 주기 5분 = 50분
+        assertThat(gauge(EXPECTED_MAX_METRIC)).isEqualTo(3000.0);
     }
 
     @Test

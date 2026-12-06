@@ -75,7 +75,7 @@ class PaymentConfirmClockIntegrationTest extends IntegrationTestSupport {
         String paymentKey = "pk_" + orderId;
         given(paymentGatewayPort.confirmPayment(anyString(), anyString(), anyLong()))
                 .willReturn(TossResponseFixture.createConfirmResult(paymentKey));
-        given(paymentGatewayPort.inquirePaymentByOrderId(orderId))
+        given(paymentGatewayPort.inquirePayment(paymentKey))
                 .willReturn(TossResponseFixture.createInquiryResult(paymentKey, orderId, "DONE"));
         // given : 입금이 2초 걸린다
         doAnswer(inv -> {
@@ -91,6 +91,6 @@ class PaymentConfirmClockIntegrationTest extends IntegrationTestSupport {
         charge.get(30, TimeUnit.SECONDS);
 
         // then : 승인 요청이 시작될 때 시계가 다시 돌아, 대사는 이 결제를 고르지 않았다
-        verify(paymentGatewayPort, never()).inquirePaymentByOrderId(eq(orderId));
+        verify(paymentGatewayPort, never()).inquirePayment(eq(paymentKey));
     }
 }

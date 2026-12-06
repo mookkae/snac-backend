@@ -74,12 +74,12 @@ class PaymentReconciliationSkipIntegrationTest extends IntegrationTestSupport {
     }
 
     @Test
-    @DisplayName("시나리오 1 : 토스에 기록이 없어도 주문서를 만든 지 30분 전이면 취소하지 않고, 뒤늦은 승인이 성공한다")
-    void scenario1_notFoundWithin30MinutesKeepsOrderAlive() {
+    @DisplayName("시나리오 1 : 승인 요청이 오지 않은 주문서는 만든 지 40분 전이면 취소하지 않고, 뒤늦은 승인이 성공한다")
+    void scenario1_noConfirmWithin40MinutesKeepsOrderAlive() {
         // given : 아직 결제창에 있음
         String orderId = prepareOrder();
+        age(orderId, 39);
         String paymentKey = "pk_" + orderId;
-        given(paymentGatewayPort.inquirePaymentByOrderId(orderId)).willThrow(new PaymentNotFoundException());
         given(paymentGatewayPort.confirmPayment(anyString(), anyString(), anyLong()))
                 .willReturn(TossResponseFixture.createConfirmResult(paymentKey));
 
@@ -88,48 +88,49 @@ class PaymentReconciliationSkipIntegrationTest extends IntegrationTestSupport {
         Payment afterReconcile = paymentRepository.findByOrderId(orderId).orElseThrow();
         moneyService.processRechargeSuccess(paymentKey, orderId, AMOUNT, member.getEmail());
 
-        // then
+        // then : 물을 키가 없어 토스를 부르지 않음
+        verify(paymentGatewayPort, never()).inquirePayment(anyString());
         assertThat(afterReconcile.getStatus()).isEqualTo(PaymentStatus.PENDING);
         assertThat(paymentRepository.findByOrderId(orderId).orElseThrow().getStatus()).isEqualTo(PaymentStatus.SUCCESS);
         assertThat(balance()).isEqualTo(AMOUNT);
     }
 
     @Test
-    @DisplayName("시나리오 2 : 토스에 기록이 없고 주문서를 만든 지 30분이 지났으면 취소한다")
-    void scenario2_notFoundAfter30MinutesCancels() {
+    @DisplayName("시나리오 2 : 승인 요청이 오지 않은 주문서는 만든 지 40분이 지나면 취소한다")
+    void scenario2_noConfirmAfter40MinutesCancels() {
         // given
         String orderId = prepareOrder();
-        age(orderId, 31);
-        given(paymentGatewayPort.inquirePaymentByOrderId(orderId)).willThrow(new PaymentNotFoundException());
+        age(orderId, 41);
 
         // when
         scheduler.reconcileStalePayments();
 
-        // then : 환불 없이 로컬만 취소
+        // then : 토스를 부르지 않고 로컬만 취소
         assertThat(paymentRepository.findByOrderId(orderId).orElseThrow().getStatus()).isEqualTo(PaymentStatus.CANCELED);
-        verify(paymentGatewayPort, never()).cancelPayment(anyString(), anyString());
+        verify(paymentGatewayPort, never()).inquirePayment(anyString());
+        verify(paymentGatewayPort, never()).cancelPaymentAttempt(anyString(), anyString(), anyString());
     }
 
     @ParameterizedTest(name = "건너뛰는 이유 : {0}")
     @EnumSource(SkipReason.class)
     @DisplayName("시나리오 3 : 건너뛴 행이 배치를 채워도 다음 대사에서 결과 모름 결제가 환불된다")
     void scenario3_skippedRowsDoNotStarveUnknownPayment(SkipReason reason) {
-        // given : 건너뛸 주문 2개가 더 오래됨
-        List<String> skipped = List.of(prepareOrder(), prepareOrder());
+        // given : 승인 요청이 시작된 뒤 건너뛸 주문 2개가 더 오래됨
+        List<String> skipped = List.of(confirmStarted(prepareOrder()), confirmStarted(prepareOrder()));
         skipped.forEach(orderId -> age(orderId, 20));
         // given : 결과 모름 결제는 토스상 승인
-        String unknown = prepareOrder();
+        String unknown = confirmStarted(prepareOrder());
         age(unknown, 10);
         String unknownKey = "pk_" + unknown;
 
-        given(paymentGatewayPort.inquirePaymentByOrderId(anyString())).willAnswer(inv -> {
-            String orderId = inv.getArgument(0);
+        given(paymentGatewayPort.inquirePayment(anyString())).willAnswer(inv -> {
+            String orderId = orderIdOf(inv.getArgument(0));
             if (orderId.equals(unknown)) {
                 return TossResponseFixture.createInquiryResult(unknownKey, orderId, "DONE");
             }
             return reason.answer(orderId);
         });
-        given(paymentGatewayPort.cancelPayment(anyString(), anyString()))
+        given(paymentGatewayPort.cancelPaymentAttempt(anyString(), anyString(), anyString()))
                 .willReturn(new PaymentCancelResult(unknownKey, AMOUNT, OffsetDateTime.now(), "대사"));
 
         // when
@@ -137,7 +138,7 @@ class PaymentReconciliationSkipIntegrationTest extends IntegrationTestSupport {
         scheduler.reconcileStalePayments();
 
         // then
-        verify(paymentGatewayPort).cancelPayment(eq(unknownKey), anyString());
+        verify(paymentGatewayPort).cancelPaymentAttempt(eq(unknownKey), anyString(), anyString());
         assertThat(paymentRepository.findByOrderId(unknown).orElseThrow().getStatus()).isEqualTo(PaymentStatus.CANCELED);
         skipped.forEach(orderId -> assertThat(paymentRepository.findByOrderId(orderId).orElseThrow().getStatus())
                 .isEqualTo(PaymentStatus.PENDING));
@@ -156,7 +157,7 @@ class PaymentReconciliationSkipIntegrationTest extends IntegrationTestSupport {
                 throw new GatewayTransientException(new RuntimeException("timeout"));
             }
         },
-        토스_기록_없음_30분_전 {
+        토스_기록_없음_40분_전 {
             @Override
             Object answer(String orderId) {
                 throw new PaymentNotFoundException();
@@ -171,9 +172,10 @@ class PaymentReconciliationSkipIntegrationTest extends IntegrationTestSupport {
     @DisplayName("시나리오 4 : 건너뛴 취소 대기 결제가 배치를 채워도 다음 대사에서 결과 모름 결제와 다른 취소 대기 결제가 끝난다")
     void scenario4_skippedCancelWaitDoesNotStarveOthers(CancelSkipReason reason) {
         // given : 요청의 토스 취소는 결과 모름
-        String unknown = prepareOrder();
+        String unknown = confirmStarted(prepareOrder());
         String unknownKey = "pk_" + unknown;
-        given(paymentGatewayPort.cancelPayment(anyString(), anyString())).willAnswer(inv -> {
+        given(paymentGatewayPort.cancelPayment(anyString(), anyString())).willAnswer(inv -> reason.cancel());
+        given(paymentGatewayPort.cancelPaymentAttempt(anyString(), anyString(), anyString())).willAnswer(inv -> {
             if (inv.getArgument(0).equals(unknownKey)) {
                 return new PaymentCancelResult(unknownKey, AMOUNT, OffsetDateTime.now(), "대사");
             }
@@ -187,8 +189,8 @@ class PaymentReconciliationSkipIntegrationTest extends IntegrationTestSupport {
         Payment otherCancel = cancelWaiting("skip_other_");
         age(otherCancel.getOrderId(), 10);
 
-        given(paymentGatewayPort.inquirePaymentByOrderId(anyString())).willAnswer(inv -> {
-            String orderId = inv.getArgument(0);
+        given(paymentGatewayPort.inquirePayment(anyString())).willAnswer(inv -> {
+            String orderId = orderIdOf(inv.getArgument(0));
             if (orderId.equals(unknown)) {
                 return TossResponseFixture.createInquiryResult(unknownKey, orderId, "DONE");
             }
@@ -203,7 +205,7 @@ class PaymentReconciliationSkipIntegrationTest extends IntegrationTestSupport {
         scheduler.reconcileStalePayments();
 
         // then : 충전은 환불·취소
-        verify(paymentGatewayPort).cancelPayment(eq(unknownKey), anyString());
+        verify(paymentGatewayPort).cancelPaymentAttempt(eq(unknownKey), anyString(), anyString());
         assertThat(paymentRepository.findByOrderId(unknown).orElseThrow().getStatus()).isEqualTo(PaymentStatus.CANCELED);
         // then : 다른 취소 대기는 완결
         assertThat(paymentRepository.findByOrderId(otherCancel.getOrderId()).orElseThrow().getStatus())
@@ -282,6 +284,16 @@ class PaymentReconciliationSkipIntegrationTest extends IntegrationTestSupport {
     private List<Long> moneyOf(Payment payment) {
         Wallet wallet = walletRepository.findByMemberId(payment.getMember().getId()).orElseThrow();
         return List.of(wallet.getMoneyBalance(), wallet.getMoneyOwned() - wallet.getMoneyBalance());
+    }
+
+    // 승인 요청이 시작돼 paymentKey가 남은 주문서
+    private String confirmStarted(String orderId) {
+        jdbcTemplate.update("UPDATE payment SET payment_key = ? WHERE order_id = ?", "pk_" + orderId, orderId);
+        return orderId;
+    }
+
+    private static String orderIdOf(String paymentKey) {
+        return paymentKey.substring("pk_".length());
     }
 
     private String prepareOrder() {

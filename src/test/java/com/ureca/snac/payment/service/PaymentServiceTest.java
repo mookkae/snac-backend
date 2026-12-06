@@ -338,7 +338,7 @@ class PaymentServiceTest {
     class FindAndValidateForConfirmationTest {
 
         @Test
-        @DisplayName("성공 : 유효한 orderId + amount + member -> Payment 반환")
+        @DisplayName("성공 : 유효한 orderId + amount + member -> paymentKey를 남긴 Payment 반환")
         void findAndValidate_ValidConditions_ReturnsPayment() {
             // given
             Payment pendingPayment = PaymentFixture.builder()
@@ -350,11 +350,12 @@ class PaymentServiceTest {
                     .willReturn(Optional.of(pendingPayment));
 
             // when
-            Payment result = paymentService.findAndValidateForConfirmation(ORDER_ID, AMOUNT, member.getId());
+            Payment result = paymentService.findAndValidateForConfirmation(ORDER_ID, PAYMENT_KEY, AMOUNT, member.getId());
 
             // then
             assertThat(result).isNotNull();
             assertThat(result.getOrderId()).isEqualTo(ORDER_ID);
+            assertThat(result.getPaymentKey()).isEqualTo(PAYMENT_KEY);
         }
 
         @Test
@@ -366,7 +367,7 @@ class PaymentServiceTest {
 
             // when, then
             assertThatThrownBy(() ->
-                    paymentService.findAndValidateForConfirmation(ORDER_ID, AMOUNT, member.getId())
+                    paymentService.findAndValidateForConfirmation(ORDER_ID, PAYMENT_KEY, AMOUNT, member.getId())
             ).isInstanceOf(PaymentNotFoundException.class);
         }
     }

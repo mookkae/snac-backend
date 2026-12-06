@@ -55,8 +55,8 @@ public class PaymentUnresolvedAgeRefresher {
         this.clock = clock;
         this.refreshMs = refreshMs;
         Duration firstPick = Duration.ofMinutes(staleThresholdMinutes).plus(cycleOf(cron));
-        // 토스 유효 시간 + 처음 고르기까지
-        this.expectedMaxSeconds = Duration.ofMinutes(PaymentReconciliationOrchestrator.TOSS_PAYMENT_VALID_MINUTES)
+        // 승인 마감 + 처음 고르기까지
+        this.expectedMaxSeconds = Duration.ofMinutes(PaymentReconciliationOrchestrator.APPROVAL_DEADLINE_MINUTES)
                 .plus(firstPick)
                 .toSeconds();
         // 취소는 처음 고를 때 끝남
@@ -66,7 +66,7 @@ public class PaymentUnresolvedAgeRefresher {
                 .description("가장 오래된 미확정 결제(PENDING, RECONCILING)의 나이(초)")
                 .register(meterRegistry);
         Gauge.builder(EXPECTED_MAX_METRIC, this, refresher -> refresher.expectedMaxSeconds)
-                .description("정상 결제가 미확정으로 머물 수 있는 가장 긴 나이(초): 토스 유효 30분 + 대사 기준 시간 + 대사 주기")
+                .description("정상 결제가 미확정으로 머물 수 있는 가장 긴 나이(초): 승인 마감 40분 + 대사 기준 시간 + 대사 주기")
                 .register(meterRegistry);
         Gauge.builder(CANCEL_AGE_METRIC, this, PaymentUnresolvedAgeRefresher::cancelAgeSeconds)
                 .description("가장 오래된 취소 대기 결제(CANCEL_REQUESTED, CANCEL_RECONCILING)의 취소 요청 뒤 나이(초)")

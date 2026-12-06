@@ -4,10 +4,7 @@ import com.ureca.snac.member.entity.Member;
 import com.ureca.snac.payment.dto.PaymentCancelResponse;
 import com.ureca.snac.payment.entity.Payment;
 
-/**
- * 결제 도메인의 비즈니스 서비스 인터페이스
- * 도메인 결제 책임 분리
- */
+/** 결제 도메인 서비스 */
 public interface PaymentService {
     /**
      * 결제 위한 사전 준비 PENDING 상태 Payment 객체
@@ -39,10 +36,11 @@ public interface PaymentService {
      * 결제 확정 전 검증
      * MoneyService에서 외부 API 호출 전 검증 용도 별도 메서드로 분리
      *
-     * @param orderId  주문 ID
-     * @param amount   결제 금액
+     * @param orderId    주문 ID
+     * @param paymentKey 결제창에서 받은 결제 키 (승인 전에 남김)
+     * @param amount     결제 금액
      * @param memberId 결제 요청자 ID
      * @return 검증된 Payment 엔티티
      */
-    Payment findAndValidateForConfirmation(String orderId, Long amount, Long memberId);
+    Payment findAndValidateForConfirmation(String orderId, String paymentKey, Long amount, Long memberId);
 }

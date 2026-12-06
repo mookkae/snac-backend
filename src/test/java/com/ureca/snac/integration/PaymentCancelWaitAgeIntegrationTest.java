@@ -30,7 +30,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
@@ -112,7 +111,7 @@ class PaymentCancelWaitAgeIntegrationTest extends IntegrationTestSupport {
             @Override
             void arrange(PaymentGatewayPort port, WalletService walletService, Payment payment) {
                 givenCancelAlwaysUnknown(port);
-                given(port.inquirePaymentByOrderId(payment.getOrderId()))
+                given(port.inquirePayment(payment.getPaymentKey()))
                         .willThrow(new GatewayTransientException(new RuntimeException("timeout")));
             }
         },
@@ -134,13 +133,10 @@ class PaymentCancelWaitAgeIntegrationTest extends IntegrationTestSupport {
             @Override
             void arrange(PaymentGatewayPort port, WalletService walletService, Payment payment) {
                 // 요청은 결과 모름, 대사는 거절
-                AtomicInteger cancelCalls = new AtomicInteger();
-                given(port.cancelPayment(anyString(), anyString())).willAnswer(inv -> {
-                    if (cancelCalls.incrementAndGet() == 1) {
-                        throw new GatewayTransientException(new RuntimeException("timeout"));
-                    }
-                    throw new GatewayNotCancelableException();
-                });
+                given(port.cancelPayment(anyString(), anyString()))
+                        .willThrow(new GatewayTransientException(new RuntimeException("timeout")));
+                given(port.cancelPaymentAttempt(anyString(), anyString(), anyString()))
+                        .willThrow(new GatewayNotCancelableException());
                 givenTossStatus(port, payment, "DONE");
                 doThrow(new DataAccessResourceFailureException("해제 DB 실패"))
                         .when(walletService).unfreezeMoney(anyLong(), anyLong());
@@ -152,10 +148,12 @@ class PaymentCancelWaitAgeIntegrationTest extends IntegrationTestSupport {
         private static void givenCancelAlwaysUnknown(PaymentGatewayPort port) {
             given(port.cancelPayment(anyString(), anyString()))
                     .willThrow(new GatewayTransientException(new RuntimeException("timeout")));
+            given(port.cancelPaymentAttempt(anyString(), anyString(), anyString()))
+                    .willThrow(new GatewayTransientException(new RuntimeException("timeout")));
         }
 
         private static void givenTossStatus(PaymentGatewayPort port, Payment payment, String status) {
-            given(port.inquirePaymentByOrderId(payment.getOrderId()))
+            given(port.inquirePayment(payment.getPaymentKey()))
                     .willReturn(TossResponseFixture.createInquiryResult(payment.getPaymentKey(), payment.getOrderId(), status));
         }
     }
