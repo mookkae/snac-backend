@@ -30,10 +30,20 @@ public interface PaymentGatewayPort {
     PaymentCancelResult cancelPayment(String paymentKey, String reason);
 
     /**
-     * 주문번호로 결제 상태를 조회한다.
+     * 결제 취소를 한 번의 시도로 요청한다. 토스는 같은 멱등키에 첫 응답을 다시 주므로 시도마다 새 attemptId를 넘긴다.
      *
-     * @param orderId 우리 시스템의 고유 주문번호
+     * @param paymentKey 결제건 식별키
+     * @param reason     취소 사유
+     * @param attemptId  시도 식별값
+     * @return 우리 시스템의 표준 결제 취소응답 DTO
+     */
+    PaymentCancelResult cancelPaymentAttempt(String paymentKey, String reason, String attemptId);
+
+    /**
+     * paymentKey로 결제 상태를 조회한다. 결제위젯 시크릿 키로는 주문번호 조회를 부를 수 없다.
+     *
+     * @param paymentKey 결제건 식별키
      * @return 도메인 표준 조회 결과
      */
-    PaymentInquiryResult inquirePaymentByOrderId(String orderId);
+    PaymentInquiryResult inquirePayment(String paymentKey);
 }

@@ -14,6 +14,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 import java.time.OffsetDateTime;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -61,13 +62,22 @@ public class MockPaymentGatewayPort implements PaymentGatewayPort {
     }
 
     @Override
-    public PaymentInquiryResult inquirePaymentByOrderId(String orderId) {
-        String paymentKey = confirmedPayments.get(orderId);
+    public PaymentCancelResult cancelPaymentAttempt(String paymentKey, String reason, String attemptId) {
+        return cancelPayment(paymentKey, reason);
+    }
 
-        if (paymentKey == null) {
-            log.debug("[Mock Toss] inquiry NOT_FOUND. orderId: {}", orderId);
+    @Override
+    public PaymentInquiryResult inquirePayment(String paymentKey) {
+        String orderId = confirmedPayments.entrySet().stream()
+                .filter(entry -> entry.getValue().equals(paymentKey))
+                .map(Map.Entry::getKey)
+                .findFirst()
+                .orElse(null);
+
+        if (orderId == null) {
+            log.debug("[Mock Toss] inquiry NOT_FOUND. paymentKey: {}", paymentKey);
             throw new ExternalApiException(BaseCode.PAYMENT_GATEWAY_API_ERROR,
-                    "[Mock] Payment not found: " + orderId);
+                    "[Mock] Payment not found: " + paymentKey);
         }
 
         log.debug("[Mock Toss] inquiry DONE. orderId: {}", orderId);

@@ -35,7 +35,7 @@ import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_CONFIG_ERROR;
 /**
  * 어댑터 토스페이먼츠 구현체
  * <p>
- * GatewayTransientException 발생 시 최대 3회 재시도 (1s → 2s → 4s).
+ * GatewayTransientException이면 설정한 횟수만큼 재시도.
  * infra 예외(TossRetryableException 등)는 이 경계에서 도메인 예외로 변환되어 외부로 노출되지 않는다.
  */
 @Slf4j
@@ -44,6 +44,8 @@ import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_CONFIG_ERROR;
 @Profile("!loadtest")
 @RequiredArgsConstructor
 public class TossPaymentsAdapter implements PaymentGatewayPort {
+
+    private static final String CANCEL_KEY_PREFIX = "snac-cancel-";
 
     private final TossPaymentsClient tossPaymentsClient;
     private final PaymentCancelMapper paymentCancelMapper;
@@ -97,11 +99,26 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
     )
     @Override
     public PaymentCancelResult cancelPayment(String paymentKey, String reason) {
+        return cancel(paymentKey, reason, CANCEL_KEY_PREFIX + paymentKey);
+    }
+
+    @Retryable(
+            retryFor = {GatewayTransientException.class},
+            maxAttemptsExpression = "${retry.toss.max-attempts}",
+            backoff = @Backoff(delayExpression = "${retry.toss.delay}",
+                    multiplierExpression = "${retry.toss.multiplier}")
+    )
+    @Override
+    public PaymentCancelResult cancelPaymentAttempt(String paymentKey, String reason, String attemptId) {
+        return cancel(paymentKey, reason, CANCEL_KEY_PREFIX + paymentKey + "-" + attemptId);
+    }
+
+    private PaymentCancelResult cancel(String paymentKey, String reason, String idempotencyKey) {
         Timer.Sample sample = Timer.start(meterRegistry);
         String result = "success";
         try {
             log.debug("[Toss API] cancelPayment 호출. paymentKey: {}", paymentKey);
-            TossCancelResponse tossResponse = tossPaymentsClient.cancelPayment(paymentKey, reason);
+            TossCancelResponse tossResponse = tossPaymentsClient.cancelPayment(paymentKey, reason, idempotencyKey);
             return paymentCancelMapper.toPaymentCancelResponse(tossResponse);
         } catch (TossRetryableException e) {
             result = "fail";
@@ -133,12 +150,12 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
                     multiplierExpression = "${retry.toss.multiplier}")
     )
     @Override
-    public PaymentInquiryResult inquirePaymentByOrderId(String orderId) {
+    public PaymentInquiryResult inquirePayment(String paymentKey) {
         Timer.Sample sample = Timer.start(meterRegistry);
         String result = "success";
         try {
-            log.debug("[Toss API] inquirePaymentByOrderId 호출. orderId: {}", orderId);
-            TossInquiryResponse tossResponse = tossPaymentsClient.inquirePaymentByOrderId(orderId);
+            log.debug("[Toss API] inquirePayment 호출. paymentKey: {}", paymentKey);
+            TossInquiryResponse tossResponse = tossPaymentsClient.inquirePayment(paymentKey);
             return toInquiryResult(tossResponse);
         } catch (TossRetryableException e) {
             result = "fail";

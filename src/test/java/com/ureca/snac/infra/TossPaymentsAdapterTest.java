@@ -1,8 +1,6 @@
 package com.ureca.snac.infra;
 
 import com.ureca.snac.common.exception.ExternalApiException;
-import com.ureca.snac.infra.dto.response.TossCancelResponse;
-import com.ureca.snac.infra.dto.response.TossConfirmResponse;
 import com.ureca.snac.infra.dto.response.TossInquiryResponse;
 import com.ureca.snac.infra.exception.*;
 import com.ureca.snac.infra.fixture.TossResponseFixture;
@@ -11,7 +9,6 @@ import com.ureca.snac.payment.exception.AlreadyCanceledPaymentException;
 import com.ureca.snac.payment.exception.PaymentAlreadySuccessException;
 import com.ureca.snac.payment.exception.PaymentNotFoundException;
 import com.ureca.snac.payment.port.out.dto.GatewayPaymentStatus;
-import com.ureca.snac.payment.port.out.dto.PaymentCancelResult;
 import com.ureca.snac.payment.port.out.dto.PaymentInquiryResult;
 import com.ureca.snac.payment.port.out.exception.GatewayNotCancelableException;
 import com.ureca.snac.payment.port.out.exception.GatewayTransientException;
@@ -24,16 +21,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import java.util.List;
 
 import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_CONFIG_ERROR;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -145,7 +139,7 @@ class TossPaymentsAdapterTest {
             @Test
             @DisplayName("예외 : 이미 취소된 결제(TossAlreadyCanceledPaymentException) -> AlreadyCanceledPaymentException 변환")
             void cancelPayment_ShouldMapAlreadyCanceledException() {
-                given(tossPaymentsClient.cancelPayment(PAYMENT_KEY, CANCEL_REASON))
+                given(tossPaymentsClient.cancelPayment(PAYMENT_KEY, CANCEL_REASON, "snac-cancel-" + PAYMENT_KEY))
                         .willThrow(new TossAlreadyCanceledPaymentException());
 
                 assertThatThrownBy(() ->
@@ -156,7 +150,7 @@ class TossPaymentsAdapterTest {
             @Test
             @DisplayName("예외 : 취소 불가 상태(TossNotCancelablePaymentException) -> GatewayNotCancelableException 변환")
             void cancelPayment_ShouldMapNotCancelableException() {
-                given(tossPaymentsClient.cancelPayment(PAYMENT_KEY, CANCEL_REASON))
+                given(tossPaymentsClient.cancelPayment(PAYMENT_KEY, CANCEL_REASON, "snac-cancel-" + PAYMENT_KEY))
                         .willThrow(new TossNotCancelablePaymentException());
 
                 assertThatThrownBy(() ->
@@ -167,7 +161,7 @@ class TossPaymentsAdapterTest {
             @Test
             @DisplayName("예외 : API 키 오류(TossInvalidApiKeyException) -> ExternalApiException(PAYMENT_GATEWAY_CONFIG_ERROR) 변환")
             void cancelPayment_ShouldMapInvalidApiKeyException() {
-                given(tossPaymentsClient.cancelPayment(PAYMENT_KEY, CANCEL_REASON))
+                given(tossPaymentsClient.cancelPayment(PAYMENT_KEY, CANCEL_REASON, "snac-cancel-" + PAYMENT_KEY))
                         .willThrow(new TossInvalidApiKeyException());
 
                 assertThatThrownBy(() ->
@@ -179,7 +173,7 @@ class TossPaymentsAdapterTest {
     }
 
     @Nested
-    @DisplayName("inquirePaymentByOrderId 메서드")
+    @DisplayName("inquirePayment 메서드")
     class InquirePaymentByOrderIdTest {
 
         @Nested
@@ -189,22 +183,22 @@ class TossPaymentsAdapterTest {
             @Test
             @DisplayName("예외 : 결제 건 없음(TossPaymentNotFoundException) -> PaymentNotFoundException 변환")
             void inquire_ShouldMapNotFoundException() {
-                given(tossPaymentsClient.inquirePaymentByOrderId(ORDER_ID))
+                given(tossPaymentsClient.inquirePayment(PAYMENT_KEY))
                         .willThrow(new TossPaymentNotFoundException());
 
                 assertThatThrownBy(() ->
-                        paymentGatewayPort.inquirePaymentByOrderId(ORDER_ID)
+                        paymentGatewayPort.inquirePayment(PAYMENT_KEY)
                 ).isInstanceOf(PaymentNotFoundException.class);
             }
 
             @Test
             @DisplayName("예외 : API 키 오류(TossInvalidApiKeyException) -> ExternalApiException(PAYMENT_GATEWAY_CONFIG_ERROR) 변환")
             void inquire_ShouldMapInvalidApiKeyException() {
-                given(tossPaymentsClient.inquirePaymentByOrderId(ORDER_ID))
+                given(tossPaymentsClient.inquirePayment(PAYMENT_KEY))
                         .willThrow(new TossInvalidApiKeyException());
 
                 assertThatThrownBy(() ->
-                        paymentGatewayPort.inquirePaymentByOrderId(ORDER_ID)
+                        paymentGatewayPort.inquirePayment(PAYMENT_KEY)
                 ).isInstanceOf(ExternalApiException.class)
                         .hasFieldOrPropertyWithValue("baseCode", PAYMENT_GATEWAY_CONFIG_ERROR);
             }
@@ -213,9 +207,9 @@ class TossPaymentsAdapterTest {
             @DisplayName("상태 : DONE -> GatewayPaymentStatus.DONE 매핑 확인")
             void inquire_ShouldMapDoneStatus() {
                 TossInquiryResponse response = TossResponseFixture.createInquiryResponse(PAYMENT_KEY, ORDER_ID, "DONE");
-                given(tossPaymentsClient.inquirePaymentByOrderId(ORDER_ID)).willReturn(response);
+                given(tossPaymentsClient.inquirePayment(PAYMENT_KEY)).willReturn(response);
 
-                PaymentInquiryResult result = paymentGatewayPort.inquirePaymentByOrderId(ORDER_ID);
+                PaymentInquiryResult result = paymentGatewayPort.inquirePayment(PAYMENT_KEY);
                 assertThat(result.status()).isEqualTo(GatewayPaymentStatus.DONE);
             }
 
@@ -225,9 +219,9 @@ class TossPaymentsAdapterTest {
                 String[] statuses = {"CANCELED", "ABORTED", "EXPIRED"};
                 for (String status : statuses) {
                     TossInquiryResponse response = TossResponseFixture.createInquiryResponse(PAYMENT_KEY, ORDER_ID, status);
-                    given(tossPaymentsClient.inquirePaymentByOrderId(ORDER_ID)).willReturn(response);
+                    given(tossPaymentsClient.inquirePayment(PAYMENT_KEY)).willReturn(response);
 
-                    PaymentInquiryResult result = paymentGatewayPort.inquirePaymentByOrderId(ORDER_ID);
+                    PaymentInquiryResult result = paymentGatewayPort.inquirePayment(PAYMENT_KEY);
                     assertThat(result.status()).isEqualTo(GatewayPaymentStatus.CANCELED);
                 }
             }
@@ -235,26 +229,26 @@ class TossPaymentsAdapterTest {
             @Test
             @DisplayName("상태 : READY/IN_PROGRESS/WAITING_FOR_DEPOSIT -> GatewayPaymentStatus 해당 상태 매핑")
             void inquire_ShouldMapInProgressStatuses() {
-                given(tossPaymentsClient.inquirePaymentByOrderId(ORDER_ID))
+                given(tossPaymentsClient.inquirePayment(PAYMENT_KEY))
                         .willReturn(TossResponseFixture.createInquiryResponse(PAYMENT_KEY, ORDER_ID, "READY"));
-                assertThat(paymentGatewayPort.inquirePaymentByOrderId(ORDER_ID).status()).isEqualTo(GatewayPaymentStatus.READY);
+                assertThat(paymentGatewayPort.inquirePayment(PAYMENT_KEY).status()).isEqualTo(GatewayPaymentStatus.READY);
 
-                given(tossPaymentsClient.inquirePaymentByOrderId(ORDER_ID))
+                given(tossPaymentsClient.inquirePayment(PAYMENT_KEY))
                         .willReturn(TossResponseFixture.createInquiryResponse(PAYMENT_KEY, ORDER_ID, "IN_PROGRESS"));
-                assertThat(paymentGatewayPort.inquirePaymentByOrderId(ORDER_ID).status()).isEqualTo(GatewayPaymentStatus.IN_PROGRESS);
+                assertThat(paymentGatewayPort.inquirePayment(PAYMENT_KEY).status()).isEqualTo(GatewayPaymentStatus.IN_PROGRESS);
 
-                given(tossPaymentsClient.inquirePaymentByOrderId(ORDER_ID))
+                given(tossPaymentsClient.inquirePayment(PAYMENT_KEY))
                         .willReturn(TossResponseFixture.createInquiryResponse(PAYMENT_KEY, ORDER_ID, "WAITING_FOR_DEPOSIT"));
-                assertThat(paymentGatewayPort.inquirePaymentByOrderId(ORDER_ID).status()).isEqualTo(GatewayPaymentStatus.IN_PROGRESS);
+                assertThat(paymentGatewayPort.inquirePayment(PAYMENT_KEY).status()).isEqualTo(GatewayPaymentStatus.IN_PROGRESS);
             }
 
             @Test
             @DisplayName("상태 : 알 수 없는 상태 -> GatewayPaymentStatus.UNKNOWN 매핑")
             void inquire_ShouldMapUnknownStatus() {
                 TossInquiryResponse response = TossResponseFixture.createInquiryResponse(PAYMENT_KEY, ORDER_ID, "SOME_NEW_STATUS");
-                given(tossPaymentsClient.inquirePaymentByOrderId(ORDER_ID)).willReturn(response);
+                given(tossPaymentsClient.inquirePayment(PAYMENT_KEY)).willReturn(response);
 
-                PaymentInquiryResult result = paymentGatewayPort.inquirePaymentByOrderId(ORDER_ID);
+                PaymentInquiryResult result = paymentGatewayPort.inquirePayment(PAYMENT_KEY);
                 assertThat(result.status()).isEqualTo(GatewayPaymentStatus.UNKNOWN);
             }
         }

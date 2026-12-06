@@ -45,9 +45,14 @@ public class FakePaymentGatewayPort implements PaymentGatewayPort {
     }
 
     @Override
-    public PaymentInquiryResult inquirePaymentByOrderId(String orderId) {
+    public PaymentCancelResult cancelPaymentAttempt(String paymentKey, String reason, String attemptId) {
+        return cancelPayment(paymentKey, reason);
+    }
+
+    @Override
+    public PaymentInquiryResult inquirePayment(String paymentKey) {
         log.warn("[Fake Adapter] 실제 API 호출 없이 더미 응답 (조회)");
-        return new PaymentInquiryResult(GatewayPaymentStatus.DONE, "fake_payment_key", orderId, 10000L, "개발용", OffsetDateTime.now());
+        return new PaymentInquiryResult(GatewayPaymentStatus.DONE, paymentKey, null, 10000L, "개발용", OffsetDateTime.now());
     }
 }
 
