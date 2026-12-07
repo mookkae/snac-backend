@@ -85,6 +85,12 @@ public class TossPaymentsErrorHandler implements ResponseErrorHandler {
                 throw new TossAlreadyCanceledPaymentException();
 
             case NOT_CANCELABLE_PAYMENT:
+            case EXCEED_MAX_REFUND_DUE:
+            case NOT_CANCELABLE_AMOUNT:
+            case EXCEED_CANCEL_LIMIT:
+            case NOT_CANCELABLE_PAYMENT_FOR_DORMANT_USER:
+            case REFUND_REJECTED:
+            case FAILED_CLOSED_ACCOUNT_REFUND:
                 throw new TossNotCancelablePaymentException();
 
             default:
