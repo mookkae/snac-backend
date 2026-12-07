@@ -33,12 +33,7 @@ import org.springframework.web.client.ResourceAccessException;
 import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_API_ERROR;
 import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_CONFIG_ERROR;
 
-/**
- * 어댑터 토스페이먼츠 구현체
- * <p>
- * GatewayTransientException이면 설정한 횟수만큼 재시도.
- * infra 예외(TossRetryableException 등)는 이 경계에서 도메인 예외로 변환되어 외부로 노출되지 않는다.
- */
+/** 토스페이먼츠 어댑터. infra 예외는 이 경계에서 도메인 예외로 바꿈 */
 @Slf4j
 @Primary
 @Component
