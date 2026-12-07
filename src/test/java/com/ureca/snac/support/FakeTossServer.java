@@ -8,6 +8,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -46,6 +47,7 @@ public class FakeTossServer {
     private final AtomicInteger executedCancels = new AtomicInteger();
     private final AtomicInteger requests = new AtomicInteger();
     private volatile int failFirstCancels = 0;
+    private final Set<String> dropFirstResponse = ConcurrentHashMap.newKeySet();
 
     public FakeTossServer() {
         try {
@@ -71,6 +73,12 @@ public class FakeTossServer {
         executedCancels.set(0);
         requests.set(0);
         failFirstCancels = 0;
+        dropFirstResponse.clear();
+    }
+
+    /** 첫 승인(confirm)이나 첫 취소(cancel)는 처리만 하고 응답 없이 연결을 끊음 */
+    public void dropFirstResponse(String kind) {
+        dropFirstResponse.add(kind);
     }
 
     /** 결제창 인증까지 마친 결제(IN_PROGRESS)와 승인 요청에 줄 답 */
@@ -166,6 +174,11 @@ public class FakeTossServer {
         } else {
             code = 404;
             response = "{\"code\":\"NOT_FOUND\",\"message\":\"없음\"}";
+        }
+        String kind = path.equals("/v1/payments/confirm") ? "confirm" : path.endsWith("/cancel") ? "cancel" : "";
+        if (dropFirstResponse.remove(kind)) {
+            exchange.close();
+            return;
         }
         byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().add("Content-Type", "application/json");

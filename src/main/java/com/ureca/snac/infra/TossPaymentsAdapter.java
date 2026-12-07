@@ -28,6 +28,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.retry.annotation.Backoff;
 import org.springframework.retry.annotation.Retryable;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.ResourceAccessException;
 
 import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_API_ERROR;
 import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_CONFIG_ERROR;
@@ -65,7 +66,8 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
             log.debug("[Toss API] confirmPayment 호출. paymentKey: {}, orderId: {}", paymentKey, orderId);
             TossConfirmResponse tossResponse = tossPaymentsClient.confirmPayment(paymentKey, orderId, amount);
             return new PaymentConfirmResult(tossResponse.paymentKey(), tossResponse.method(), tossResponse.approvedAt());
-        } catch (TossRetryableException e) {
+        } catch (TossRetryableException | ResourceAccessException e) {
+            // 응답 없이 끊겨도 같은 멱등키로 다시 보내면 첫 결과를 받음
             result = "fail";
             throw new GatewayTransientException(e);
         } catch (TossAlreadyProcessedPaymentException e) {
@@ -120,7 +122,8 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
             log.debug("[Toss API] cancelPayment 호출. paymentKey: {}", paymentKey);
             TossCancelResponse tossResponse = tossPaymentsClient.cancelPayment(paymentKey, reason, idempotencyKey);
             return paymentCancelMapper.toPaymentCancelResponse(tossResponse);
-        } catch (TossRetryableException e) {
+        } catch (TossRetryableException | ResourceAccessException e) {
+            // 응답 없이 끊겨도 같은 멱등키로 다시 보내면 첫 결과를 받음
             result = "fail";
             throw new GatewayTransientException(e);
         } catch (TossAlreadyCanceledPaymentException e) {
@@ -157,7 +160,8 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
             log.debug("[Toss API] inquirePayment 호출. paymentKey: {}", paymentKey);
             TossInquiryResponse tossResponse = tossPaymentsClient.inquirePayment(paymentKey);
             return toInquiryResult(tossResponse);
-        } catch (TossRetryableException e) {
+        } catch (TossRetryableException | ResourceAccessException e) {
+            // 조회는 다시 보내도 안전
             result = "fail";
             throw new GatewayTransientException(e);
         } catch (TossPaymentNotFoundException e) {
