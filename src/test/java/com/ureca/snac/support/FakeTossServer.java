@@ -8,19 +8,16 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 진짜 토스 테스트 환경에서 잰 답을 돌려주는 가짜 토스
- * <ul>
- *   <li>주문번호 조회는 결제위젯 시크릿 키로 막혀 늘 404 NOT_FOUND_MERCHANT</li>
- *   <li>paymentKey 조회는 결제 상태를 돌려줌</li>
- *   <li>같은 멱등키면 첫 응답을 다시 줌</li>
- *   <li>이미 취소된 결제를 새 키로 취소하면 400 ALREADY_CANCELED_PAYMENT</li>
- *   <li>승인 안 된 결제를 취소하면 403 NOT_CANCELABLE_PAYMENT</li>
- * </ul>
+ * 진짜 토스 테스트 환경에서 잰 답을 돌려주는 가짜 토스.
+ * 주문번호 조회는 결제위젯 시크릿 키로 막혀 늘 404 NOT_FOUND_MERCHANT, paymentKey 조회는 결제 상태를 돌려줌.
+ * 같은 멱등키면 첫 응답을 다시 주고, 응답 없이 끊긴 요청도 마찬가지.
+ * 이미 취소된 결제를 새 키로 취소하면 400 ALREADY_CANCELED_PAYMENT, 승인 안 된 결제를 취소하면 403 NOT_CANCELABLE_PAYMENT.
  */
 public class FakeTossServer {
 
@@ -46,6 +43,7 @@ public class FakeTossServer {
     private final AtomicInteger executedCancels = new AtomicInteger();
     private final AtomicInteger requests = new AtomicInteger();
     private volatile int failFirstCancels = 0;
+    private final Set<String> dropFirstResponse = ConcurrentHashMap.newKeySet();
 
     public FakeTossServer() {
         try {
@@ -71,6 +69,12 @@ public class FakeTossServer {
         executedCancels.set(0);
         requests.set(0);
         failFirstCancels = 0;
+        dropFirstResponse.clear();
+    }
+
+    /** 첫 승인(confirm)이나 첫 취소(cancel)는 처리만 하고 응답 없이 연결을 끊음 */
+    public void dropFirstResponse(String kind) {
+        dropFirstResponse.add(kind);
     }
 
     /** 결제창 인증까지 마친 결제(IN_PROGRESS)와 승인 요청에 줄 답 */
@@ -166,6 +170,11 @@ public class FakeTossServer {
         } else {
             code = 404;
             response = "{\"code\":\"NOT_FOUND\",\"message\":\"없음\"}";
+        }
+        String kind = path.equals("/v1/payments/confirm") ? "confirm" : path.endsWith("/cancel") ? "cancel" : "";
+        if (dropFirstResponse.remove(kind)) {
+            exchange.close();
+            return;
         }
         byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().add("Content-Type", "application/json");
