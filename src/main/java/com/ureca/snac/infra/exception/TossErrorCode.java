@@ -47,7 +47,7 @@ public enum TossErrorCode {
     REFUND_REJECTED("REFUND_REJECTED", false),
     FAILED_CLOSED_ACCOUNT_REFUND("FAILED_CLOSED_ACCOUNT_REFUND", false),
 
-    // 모르는 에러 코드 걍 재시도
+    // 목록에 없는 코드는 재시도. 409 IDEMPOTENT_REQUEST_PROCESSING도 여기에 기댐
     UNKNOWN("UNKNOWN_ERROR", true);
 
     private final String code;

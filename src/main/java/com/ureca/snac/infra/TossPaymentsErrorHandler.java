@@ -17,10 +17,7 @@ import java.nio.charset.StandardCharsets;
 
 import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_API_ERROR;
 
-/**
- * 토스 페이먼츠 API 호출시 발생하는 HTTP 에러 처리
- * API를 호출하는 CLIENT 코드는 에러 처리 로직으로부터 분리
- */
+/** 토스 API 오류 응답을 infra 예외로 바꿈 */
 @Slf4j
 @RequiredArgsConstructor
 public class TossPaymentsErrorHandler implements ResponseErrorHandler {
