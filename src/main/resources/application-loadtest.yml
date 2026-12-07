@@ -24,18 +24,17 @@ spring:
       maximum-pool-size: 20
       minimum-idle: 20
 
-# Toss Mock 사용 (TossPaymentsClient 빈 생성 방지용 더미 값)
+# 진짜 토스에서 잰 답을 내는 흉내 서버(aws/toss-emulator)로 실제 어댑터를 부름
 payments:
   toss:
-    url: "http://mock-unused"
-    secret-key: "mock-unused-key"
+    url: ${TOSS_EMULATOR_URL:http://localhost:18800/}
+    secret-key: "emulator-key"
 
 # 장애 주입 설정
 loadtest:
   fault:
     deposit-failure-rate: 0.0     # 기본 비활성. Performance Test 시 JVM 인자로 활성화: -Dloadtest.fault.deposit-failure-rate=0.10
     deposit-failure-type: runtime # runtime(기본, 즉시 Auto-Cancel) | transient(재시도 검증용 TransientDataAccessResourceException)
-    cancel-failure-rate: 0.0      # 기본 비활성. Performance Test 시 JVM 인자로 활성화: -Dloadtest.fault.cancel-failure-rate=0.02
 
 # 재시도 설정
 retry:

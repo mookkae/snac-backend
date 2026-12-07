@@ -8,7 +8,8 @@ services:
       - ../.env
     environment:
       - SPRING_PROFILES_ACTIVE=loadtest
-      - JAVA_OPTS=-Xms512m -Xmx1g -javaagent:/pinpoint-agent/pinpoint-bootstrap-2.5.4.jar -Dpinpoint.agentId=snac-app-1 -Dpinpoint.applicationName=snac-backend -Dprofiler.transport.grpc.collector.ip=${PINPOINT_IP} -Dprofiler.collector.ip=${PINPOINT_IP} -Dloadtest.fault.deposit-failure-rate=0.10 -Dloadtest.fault.cancel-failure-rate=0.02
+      - JAVA_OPTS=-Xms512m -Xmx1g -javaagent:/pinpoint-agent/pinpoint-bootstrap-2.5.4.jar -Dpinpoint.agentId=snac-app-1 -Dpinpoint.applicationName=snac-backend -Dprofiler.transport.grpc.collector.ip=${PINPOINT_IP} -Dprofiler.collector.ip=${PINPOINT_IP} -Dloadtest.fault.deposit-failure-rate=0.10
+      - TOSS_EMULATOR_URL=http://toss-emulator:18800/
     volumes:
       - ./app.jar:/app/app.jar
       - pinpoint_agent:/pinpoint-agent
@@ -18,6 +19,18 @@ services:
     depends_on:
       pinpoint-agent-downloader:
         condition: service_completed_successfully
+      toss-emulator:
+        condition: service_started
+
+  # 진짜 토스에서 잰 답을 내는 흉내 서버. 취소 장애는 멱등키마다 2%
+  toss-emulator:
+    image: eclipse-temurin:17-jdk
+    container_name: snac-toss-emulator
+    environment:
+      - CANCEL_FAILURE_RATE=0.02
+    volumes:
+      - ../toss-emulator:/emulator
+    command: java /emulator/TossEmulator.java
 
   pinpoint-agent-downloader:
     image: alpine:3.19

@@ -24,7 +24,6 @@ import io.micrometer.core.instrument.Timer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Primary;
-import org.springframework.context.annotation.Profile;
 import org.springframework.retry.annotation.Backoff;
 import org.springframework.retry.annotation.Retryable;
 import org.springframework.stereotype.Component;
@@ -37,7 +36,6 @@ import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_CONFIG_ERROR;
 @Slf4j
 @Primary
 @Component
-@Profile("!loadtest")
 @RequiredArgsConstructor
 public class TossPaymentsAdapter implements PaymentGatewayPort {
 
