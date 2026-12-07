@@ -1,5 +1,6 @@
 package com.ureca.snac.support;
 
+import com.ureca.snac.payment.service.PaymentAlertNotifier;
 import com.ureca.snac.wallet.service.WalletService;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -23,4 +24,7 @@ public abstract class TossHttpIntegrationTestSupport extends IntegrationTestSupp
 
     @MockitoSpyBean
     protected WalletService walletService;
+
+    @MockitoSpyBean
+    protected PaymentAlertNotifier paymentAlertNotifier;
 }

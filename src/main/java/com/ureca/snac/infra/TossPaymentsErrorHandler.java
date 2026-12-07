@@ -17,10 +17,7 @@ import java.nio.charset.StandardCharsets;
 
 import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_API_ERROR;
 
-/**
- * 토스 페이먼츠 API 호출시 발생하는 HTTP 에러 처리
- * API를 호출하는 CLIENT 코드는 에러 처리 로직으로부터 분리
- */
+/** 토스 API 오류 응답을 infra 예외로 바꿈 */
 @Slf4j
 @RequiredArgsConstructor
 public class TossPaymentsErrorHandler implements ResponseErrorHandler {
@@ -85,6 +82,12 @@ public class TossPaymentsErrorHandler implements ResponseErrorHandler {
                 throw new TossAlreadyCanceledPaymentException();
 
             case NOT_CANCELABLE_PAYMENT:
+            case EXCEED_MAX_REFUND_DUE:
+            case NOT_CANCELABLE_AMOUNT:
+            case EXCEED_CANCEL_LIMIT:
+            case NOT_CANCELABLE_PAYMENT_FOR_DORMANT_USER:
+            case REFUND_REJECTED:
+            case FAILED_CLOSED_ACCOUNT_REFUND:
                 throw new TossNotCancelablePaymentException();
 
             default:

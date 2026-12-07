@@ -44,6 +44,7 @@ public class FakeTossServer {
     private final AtomicInteger requests = new AtomicInteger();
     private volatile int failFirstCancels = 0;
     private final Set<String> dropFirstResponse = ConcurrentHashMap.newKeySet();
+    private volatile String cancelRejectCode;
 
     public FakeTossServer() {
         try {
@@ -70,6 +71,12 @@ public class FakeTossServer {
         requests.set(0);
         failFirstCancels = 0;
         dropFirstResponse.clear();
+        cancelRejectCode = null;
+    }
+
+    /** 모든 취소를 이 코드로 403 거절 */
+    public void rejectCancels(String code) {
+        cancelRejectCode = code;
     }
 
     /** 첫 승인(confirm)이나 첫 취소(cancel)는 처리만 하고 응답 없이 연결을 끊음 */
@@ -142,7 +149,10 @@ public class FakeTossServer {
         } else if (path.endsWith("/cancel")) {
             String orderId = path.replace("/v1/payments/pk_", "").replace("/cancel", "");
             String status = statusByOrder.get(orderId);
-            if ("CANCELED".equals(status)) {
+            if (cancelRejectCode != null) {
+                code = 403;
+                response = "{\"code\":\"" + cancelRejectCode + "\",\"message\":\"거절\"}";
+            } else if ("CANCELED".equals(status)) {
                 code = 400;
                 response = "{\"code\":\"ALREADY_CANCELED_PAYMENT\",\"message\":\"이미 취소된 결제 입니다.\"}";
             } else if (!"DONE".equals(status)) {
