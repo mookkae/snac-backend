@@ -23,9 +23,12 @@ import io.micrometer.core.instrument.Timer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.CannotCreateTransactionException;
 
 import static com.ureca.snac.common.BaseCode.PAYMENT_INTERNAL_ERROR;
+import static com.ureca.snac.common.BaseCode.PAYMENT_NOT_PROCEEDED;
 import static com.ureca.snac.common.BaseCode.PAYMENT_REFUNDED_AFTER_FAILURE;
 
 /**
@@ -73,12 +76,7 @@ public class MoneyServiceImpl implements MoneyService {
     @Override
     public MoneyRechargeSuccessResponse processRechargeSuccess(
             String paymentKey, String orderId, Long amount, String memberEmail) {
-        Long memberId = memberRepository.findByEmail(memberEmail)
-                .orElseThrow(() -> {
-                    log.error("[머니 충전 처리] 회원 조회 실패. email: {}", memberEmail);
-                    return new MemberNotFoundException();
-                })
-                .getId();
+        Long memberId = findMemberIdBeforeConfirm(memberEmail);
 
         Timer.Sample sample = Timer.start(meterRegistry);
         String status = "success";
@@ -86,7 +84,7 @@ public class MoneyServiceImpl implements MoneyService {
         try {
             log.info("[머니 충전 처리] 시작. 주문 번호 : {}, 요청 금액 : {}", orderId, amount);
 
-            Payment payment = paymentService.findAndValidateForConfirmation(orderId, paymentKey, amount, memberId);
+            Payment payment = validateBeforeConfirm(orderId, paymentKey, amount, memberId);
 
             // 트랜잭션 밖에서 승인: 토스를 기다리는 동안 DB 커넥션을 쥐지 않는다
             // 예외면 승인 여부를 모름. 대사가 paymentKey로 확인해 끝냄
@@ -141,6 +139,29 @@ public class MoneyServiceImpl implements MoneyService {
                     .tag("status", status)
                     .register(meterRegistry)
                     .increment();
+        }
+    }
+
+    // 토스 승인 전에 DB 커넥션을 못 얻으면 돈은 빠지지 않았다
+    private Long findMemberIdBeforeConfirm(String memberEmail) {
+        try {
+            return memberRepository.findByEmail(memberEmail)
+                    .orElseThrow(() -> {
+                        log.error("[머니 충전 처리] 회원 조회 실패. email: {}", memberEmail);
+                        return new MemberNotFoundException();
+                    })
+                    .getId();
+        } catch (CannotCreateTransactionException | DataAccessResourceFailureException e) {
+            throw new InternalServerException(PAYMENT_NOT_PROCEEDED);
+        }
+    }
+
+    // 토스 승인 전에 DB 커넥션을 못 얻으면 돈은 빠지지 않았다
+    private Payment validateBeforeConfirm(String orderId, String paymentKey, Long amount, Long memberId) {
+        try {
+            return paymentService.findAndValidateForConfirmation(orderId, paymentKey, amount, memberId);
+        } catch (CannotCreateTransactionException | DataAccessResourceFailureException e) {
+            throw new InternalServerException(PAYMENT_NOT_PROCEEDED);
         }
     }
 

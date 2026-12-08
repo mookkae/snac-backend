@@ -70,6 +70,9 @@ spring:
     url: ${DB_URL}
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
+    hikari:
+      # 정상 몰림이 풀을 다 비우는 시간보다 오래 기다리면 DB 이상으로 보고 빨리 실패한다
+      connection-timeout: 3105
 
   jpa:
     hibernate:
