@@ -14,7 +14,6 @@ import java.util.List;
 
 /**
  * 결제 관련 알림 컴포넌트
- * <p>
  * 결제 처리 중 발생하는 치명적인 상황에 대한 Slack 알림 담당
  */
 @Slf4j
