@@ -26,6 +26,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
+import org.springframework.lang.NonNull;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -48,15 +49,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 /**
- * 토스 승인 뒤 입금이 실패할 때 환불 여부 (대사 끔)
- * <p>
- * 1. 커밋은 반영됐는데 응답 전에 끊기면 환불하지 않고 충전 성공으로 응답한다
- * 2. 커밋이 반영되기 전에 끊기면 환불하고 결제를 취소한다
- * 3. 결제를 환불 대상으로 잡지 못하면(DB 접근 실패) 환불하지 않고 대사에 맡긴다
- * 4. 승인하는 사이 결제가 이미 취소됐으면 토스 승인분을 환불한다
- * 5. 토스 환불이 실패하면 환불하지 못한 채 내부 오류로 응답한다
- * 6. 토스 환불 뒤 취소 표시만 실패해도 사용자 돈은 돌아갔으니 결제를 취소했다고 응답한다
- * 환불을 마쳤으면 사용자에게 결제를 취소했다고 응답한다(2, 4, 6)
+ * 토스 승인 뒤 입금이 실패할 때 환불 여부와 사용자 응답 (대사 끔)
  */
 @DisplayName("토스 승인 뒤 입금 실패 환불 통합 테스트")
 @Import(RechargeCommitFailureIntegrationTest.FailingCommitConfig.class)
@@ -76,12 +69,13 @@ class RechargeCommitFailureIntegrationTest extends IntegrationTestSupport {
         static BeanPostProcessor failingCommitDataSource() {
             return new BeanPostProcessor() {
                 @Override
-                public Object postProcessAfterInitialization(Object bean, String name) {
+                public Object postProcessAfterInitialization(@NonNull Object bean, @NonNull String name) {
                     if (!"dataSource".equals(name) || !(bean instanceof DataSource ds)) {
                         return bean;
                     }
                     return new DelegatingDataSource(ds) {
                         @Override
+                        @NonNull
                         public Connection getConnection() throws SQLException {
                             return dropOnCommit(super.getConnection());
                         }

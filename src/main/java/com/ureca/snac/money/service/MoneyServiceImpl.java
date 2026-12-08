@@ -70,14 +70,6 @@ public class MoneyServiceImpl implements MoneyService {
                 .build();
     }
 
-    /**
-     * 머니 충전 처리 Fail-Fast
-     * <p>
-     * 1. 트랜잭션 내에서 Payment 검증 (FOR UPDATE 락)
-     * 2. 트랜잭션 밖에서 Toss 승인 요청 (DB 커넥션 점유 방지)
-     * 3. DB 저장 (실패 시 Auto-Cancel)
-     * 트랜잭션 검증은 findAndValidateForConfirmation()에 위임
-     */
     @Override
     public MoneyRechargeSuccessResponse processRechargeSuccess(
             String paymentKey, String orderId, Long amount, String memberEmail) {
@@ -94,10 +86,9 @@ public class MoneyServiceImpl implements MoneyService {
         try {
             log.info("[머니 충전 처리] 시작. 주문 번호 : {}, 요청 금액 : {}", orderId, amount);
 
-            // 1. 트랜잭션 내에서 Payment 검증
             Payment payment = paymentService.findAndValidateForConfirmation(orderId, paymentKey, amount, memberId);
 
-            // 2. 트랜잭션 밖에서 Toss 승인 요청
+            // 트랜잭션 밖에서 승인: 토스를 기다리는 동안 DB 커넥션을 쥐지 않는다
             // 예외면 승인 여부를 모름. 대사가 paymentKey로 확인해 끝냄
             PaymentConfirmResult confirmResult;
             try {
@@ -114,15 +105,14 @@ public class MoneyServiceImpl implements MoneyService {
                 confirmResult = new PaymentConfirmResult(paymentKey, inquiryResult.method(), inquiryResult.approvedAt());
             }
 
-            // 3. 승인됨. 이후 실패는 머니가 안 들어간 게 확인될 때만 환불
+            // 승인됨. 이후 실패는 머니가 안 들어간 게 확인될 때만 환불
             try {
                 moneyDepositorRetryFacade.deposit(payment.getId(), memberId, confirmResult);
             } catch (PaymentAlreadySuccessException e) {
-                // 정상적인 멱등성 보장 응답: 이미 처리된 결제, DB 장애 아님 → Auto-Cancel 불필요
+                // 이미 처리된 결제라 DB 장애가 아니다: 환불하지 않는다
                 log.info("[머니 충전 처리] 이미 처리된 결제. 멱등성 보장 응답 반환. orderId: {}", orderId);
                 return MoneyRechargeSuccessResponse.of(orderId, paymentKey, amount);
             } catch (Exception e) {
-                // Toss 성공 -> 우리 DB 실패 Auto-Cancel
                 log.error("[결제 누락 위험] Toss 승인 완료 but DB 실패. Auto-Cancel 시도. orderId: {}", orderId);
 
                 boolean claimed = claimForRefund(payment.getId(), orderId);
