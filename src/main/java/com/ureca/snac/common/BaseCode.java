@@ -154,6 +154,7 @@ public enum BaseCode {
     PAYMENT_METHOD_NOT_CANCELABLE("PAYMENT_METHOD_NOT_CANCELABLE_400", HttpStatus.BAD_REQUEST, "해당 결제 수단은 취소할 수 없습니다"),
     ALREADY_USED_RECHARGE_CANNOT_CANCEL("ALREADY_USED_RECHARGE_CANNOT_CANCEL_409", HttpStatus.CONFLICT, "이미 사용된 내역이 있어 취소할 수 없습니다"),
     PAYMENT_INTERNAL_ERROR("PAYMENT_INTERNAL_ERROR_500", HttpStatus.INTERNAL_SERVER_ERROR, "결제 처리 중 심각한 내부 오류가 발생했습니다. 관리자에게 문의주세요"),
+    PAYMENT_REFUNDED_AFTER_FAILURE("PAYMENT_REFUNDED_AFTER_FAILURE_500", HttpStatus.INTERNAL_SERVER_ERROR, "충전에 실패해 결제를 취소했습니다"),
 
     // 결제 게이트웨이 피드백 (포트 계층 — 사용자 유발, 결과 확정)
     GATEWAY_INVALID_CARD_INFO("GATEWAY_INVALID_CARD_INFO_400", HttpStatus.BAD_REQUEST, "카드 정보가 유효하지 않습니다. 카드번호나 유효기간 확인해주세요"),

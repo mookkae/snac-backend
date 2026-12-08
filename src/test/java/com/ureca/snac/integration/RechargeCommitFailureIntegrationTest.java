@@ -1,6 +1,9 @@
 package com.ureca.snac.integration;
 
 import com.ureca.snac.asset.service.AssetRecorder;
+import com.ureca.snac.common.BaseCode;
+import com.ureca.snac.common.exception.BaseCustomException;
+import com.ureca.snac.common.exception.ExternalApiException;
 import com.ureca.snac.infra.fixture.TossResponseFixture;
 import com.ureca.snac.member.entity.Member;
 import com.ureca.snac.money.dto.MoneyRechargeRequest;
@@ -9,6 +12,7 @@ import com.ureca.snac.payment.entity.PaymentStatus;
 import com.ureca.snac.payment.port.out.PaymentGatewayPort;
 import com.ureca.snac.payment.port.out.dto.PaymentCancelResult;
 import com.ureca.snac.payment.service.PaymentInternalService;
+import com.ureca.snac.payment.service.PaymentService;
 import com.ureca.snac.support.IntegrationTestSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -50,6 +54,9 @@ import static org.mockito.Mockito.verify;
  * 2. 커밋이 반영되기 전에 끊기면 환불하고 결제를 취소한다
  * 3. 결제를 환불 대상으로 잡지 못하면(DB 접근 실패) 환불하지 않고 대사에 맡긴다
  * 4. 승인하는 사이 결제가 이미 취소됐으면 토스 승인분을 환불한다
+ * 5. 토스 환불이 실패하면 환불하지 못한 채 내부 오류로 응답한다
+ * 6. 토스 환불 뒤 취소 표시만 실패해도 사용자 돈은 돌아갔으니 결제를 취소했다고 응답한다
+ * 환불을 마쳤으면 사용자에게 결제를 취소했다고 응답한다(2, 4, 6)
  */
 @DisplayName("토스 승인 뒤 입금 실패 환불 통합 테스트")
 @Import(RechargeCommitFailureIntegrationTest.FailingCommitConfig.class)
@@ -120,6 +127,9 @@ class RechargeCommitFailureIntegrationTest extends IntegrationTestSupport {
     @MockitoSpyBean
     private PaymentInternalService paymentInternalService;
 
+    @MockitoSpyBean
+    private PaymentService paymentService;
+
     private Member member;
     private String orderId;
     private String paymentKey;
@@ -162,7 +172,8 @@ class RechargeCommitFailureIntegrationTest extends IntegrationTestSupport {
         dropNextCommitAfterDeposit(Drop.BEFORE_COMMIT);
 
         // when & then
-        assertThatThrownBy(() -> moneyService.processRechargeSuccess(paymentKey, orderId, AMOUNT, member.getEmail()));
+        assertThatThrownBy(() -> moneyService.processRechargeSuccess(paymentKey, orderId, AMOUNT, member.getEmail()))
+                .satisfies(RechargeCommitFailureIntegrationTest::assertRefunded);
         verify(paymentGatewayPort).cancelPayment(anyString(), anyString());
         assertThat(status()).isEqualTo(PaymentStatus.CANCELED);
         assertThat(balance()).isZero();
@@ -177,7 +188,8 @@ class RechargeCommitFailureIntegrationTest extends IntegrationTestSupport {
                 .when(paymentInternalService).claimForReconciliation(anyLong());
 
         // when & then
-        assertThatThrownBy(() -> moneyService.processRechargeSuccess(paymentKey, orderId, AMOUNT, member.getEmail()));
+        assertThatThrownBy(() -> moneyService.processRechargeSuccess(paymentKey, orderId, AMOUNT, member.getEmail()))
+                .satisfies(e -> assertCode(e, BaseCode.PAYMENT_INTERNAL_ERROR.getCode()));
         verify(paymentGatewayPort, never()).cancelPayment(anyString(), anyString());
         assertThat(status()).isEqualTo(PaymentStatus.PENDING);
         assertThat(balance()).isZero();
@@ -193,10 +205,52 @@ class RechargeCommitFailureIntegrationTest extends IntegrationTestSupport {
         });
 
         // when & then
-        assertThatThrownBy(() -> moneyService.processRechargeSuccess(paymentKey, orderId, AMOUNT, member.getEmail()));
+        assertThatThrownBy(() -> moneyService.processRechargeSuccess(paymentKey, orderId, AMOUNT, member.getEmail()))
+                .satisfies(RechargeCommitFailureIntegrationTest::assertRefunded);
         verify(paymentGatewayPort).cancelPayment(anyString(), anyString());
         assertThat(status()).isEqualTo(PaymentStatus.CANCELED);
         assertThat(balance()).isZero();
+    }
+
+    @Test
+    @DisplayName("시나리오 5 : 토스 환불이 실패하면 환불하지 못한 채 내부 오류로 응답한다")
+    void scenario5_refundFailureIsInternalError() {
+        // given
+        dropNextCommitAfterDeposit(Drop.BEFORE_COMMIT);
+        given(paymentGatewayPort.cancelPayment(anyString(), anyString()))
+                .willThrow(new ExternalApiException(BaseCode.PAYMENT_GATEWAY_API_ERROR));
+
+        // when & then
+        assertThatThrownBy(() -> moneyService.processRechargeSuccess(paymentKey, orderId, AMOUNT, member.getEmail()))
+                .satisfies(e -> assertCode(e, BaseCode.PAYMENT_INTERNAL_ERROR.getCode()));
+        assertThat(status()).isEqualTo(PaymentStatus.RECONCILING);
+        assertThat(balance()).isZero();
+    }
+
+    @Test
+    @DisplayName("시나리오 6 : 토스 환불 뒤 취소 표시만 실패해도 결제를 취소했다고 응답한다")
+    void scenario6_refundedButMarkFailureIsRefunded() {
+        // given
+        dropNextCommitAfterDeposit(Drop.BEFORE_COMMIT);
+        doThrow(new DataAccessResourceFailureException("DB down"))
+                .when(paymentService).markAsCanceled(anyLong(), anyString());
+
+        // when & then
+        assertThatThrownBy(() -> moneyService.processRechargeSuccess(paymentKey, orderId, AMOUNT, member.getEmail()))
+                .satisfies(RechargeCommitFailureIntegrationTest::assertRefunded);
+        verify(paymentGatewayPort).cancelPayment(anyString(), anyString());
+        assertThat(status()).isEqualTo(PaymentStatus.RECONCILING);
+        assertThat(balance()).isZero();
+    }
+
+    private static void assertRefunded(Throwable e) {
+        assertCode(e, "PAYMENT_REFUNDED_AFTER_FAILURE_500");
+        assertThat(e).hasMessage("충전에 실패해 결제를 취소했습니다");
+    }
+
+    private static void assertCode(Throwable e, String code) {
+        assertThat(e).isInstanceOf(BaseCustomException.class);
+        assertThat(((BaseCustomException) e).getBaseCode().getCode()).isEqualTo(code);
     }
 
     private void dropNextCommitAfterDeposit(Drop drop) {

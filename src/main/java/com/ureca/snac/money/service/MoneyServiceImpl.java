@@ -26,6 +26,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 import static com.ureca.snac.common.BaseCode.PAYMENT_INTERNAL_ERROR;
+import static com.ureca.snac.common.BaseCode.PAYMENT_REFUNDED_AFTER_FAILURE;
 
 /**
  * 머니 충전 서비스 Fail-Fast
@@ -132,8 +133,9 @@ public class MoneyServiceImpl implements MoneyService {
                     return MoneyRechargeSuccessResponse.of(orderId, paymentKey, amount);
                 }
                 // 차지했거나 이미 취소돼 머니가 없을 때만 환불. 대사가 잡은 RECONCILING은 대사가 끝낸다
-                if (claimed || paymentStatus == PaymentStatus.CANCELED) {
-                    autoCancelAfterConfirmSuccess(payment, confirmResult.paymentKey(), memberId, e);
+                if ((claimed || paymentStatus == PaymentStatus.CANCELED)
+                        && autoCancelAfterConfirmSuccess(payment, confirmResult.paymentKey(), memberId, e)) {
+                    throw new InternalServerException(PAYMENT_REFUNDED_AFTER_FAILURE);
                 }
                 throw new InternalServerException(PAYMENT_INTERNAL_ERROR);
             }
@@ -171,31 +173,43 @@ public class MoneyServiceImpl implements MoneyService {
         }
     }
 
-    // payment는 detached라 스칼라 필드만 읽음
-    private void autoCancelAfterConfirmSuccess(Payment payment, String paymentKey, Long memberId, Exception cause) {
-
+    // payment는 detached라 스칼라 필드만 읽음. 사용자 돈이 돌아갔으면 true
+    private boolean autoCancelAfterConfirmSuccess(Payment payment, String paymentKey, Long memberId, Exception cause) {
         try {
             paymentGatewayPort.cancelPayment(paymentKey, "Auto-cancel : DB 처리 실패");
+        } catch (AlreadyCanceledPaymentException e) {
+            log.info("[Auto-Cancel] 대사 스케줄러에 의해 이미 환불됨. paymentKey: {}", paymentKey);
+            return true;
+        } catch (Exception cancelException) {
+            publishAutoCancelFailure(payment, paymentKey, memberId, cause, cancelException);
+            return false;
+        }
 
+        try {
             paymentService.markAsCanceled(payment.getId(), "internal error by Auto-cancel");
-
             log.info("[Auto-Cancel 성공] paymentKey: {}", paymentKey);
         } catch (AlreadyCanceledPaymentException e) {
-            // 대사가 먼저 취소를 끝냄, 알림 불필요
             log.info("[Auto-Cancel] 대사 스케줄러에 의해 이미 취소 처리됨. paymentKey: {}", paymentKey);
-        } catch (Exception cancelException) {
-            log.error("[Auto-Cancel 실패] 수동 복구 필요. paymentKey: {}, orderId: {}, amount: {}, 원인: {}, 취소실패원인: {}",
-                    paymentKey, payment.getOrderId(), payment.getAmount(), cause.getMessage(), cancelException.getMessage());
-
-            eventPublisher.publishEvent(new AutoCancelFailureEvent(
-                    payment.getId(),
-                    memberId,
-                    payment.getAmount(),
-                    payment.getOrderId(),
-                    paymentKey,
-                    cause.getMessage(),
-                    cancelException.getMessage()
-            ));
+        } catch (Exception markException) {
+            // 토스는 환불했고 DB만 못 맞춤
+            publishAutoCancelFailure(payment, paymentKey, memberId, cause, markException);
         }
+        return true;
+    }
+
+    private void publishAutoCancelFailure(Payment payment, String paymentKey, Long memberId,
+                                          Exception cause, Exception cancelException) {
+        log.error("[Auto-Cancel 실패] 수동 복구 필요. paymentKey: {}, orderId: {}, amount: {}, 원인: {}, 취소실패원인: {}",
+                paymentKey, payment.getOrderId(), payment.getAmount(), cause.getMessage(), cancelException.getMessage());
+
+        eventPublisher.publishEvent(new AutoCancelFailureEvent(
+                payment.getId(),
+                memberId,
+                payment.getAmount(),
+                payment.getOrderId(),
+                paymentKey,
+                cause.getMessage(),
+                cancelException.getMessage()
+        ));
     }
 }
