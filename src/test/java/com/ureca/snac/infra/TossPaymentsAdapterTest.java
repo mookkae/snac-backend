@@ -14,6 +14,8 @@ import com.ureca.snac.payment.port.out.exception.GatewayNotCancelableException;
 import com.ureca.snac.payment.port.out.exception.GatewayTransientException;
 import com.ureca.snac.payment.port.out.exception.InsufficientCardBalanceException;
 import com.ureca.snac.payment.port.out.exception.InvalidPaymentCardException;
+import io.github.resilience4j.bulkhead.Bulkhead;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,8 +55,8 @@ class TossPaymentsAdapterTest {
     @BeforeEach
     void setUp() {
         meterRegistry = new SimpleMeterRegistry();
-        // 수동 주입을 통해 SimpleMeterRegistry 사용
-        paymentGatewayPort = new TossPaymentsAdapter(tossPaymentsClient, paymentCancelMapper, meterRegistry);
+        paymentGatewayPort = new TossPaymentsAdapter(tossPaymentsClient, paymentCancelMapper, meterRegistry,
+                CircuitBreaker.ofDefaults("tossConfirm"), Bulkhead.ofDefaults("tossConfirm"));
     }
 
     @Nested

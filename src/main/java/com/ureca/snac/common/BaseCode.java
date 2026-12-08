@@ -164,6 +164,7 @@ public enum BaseCode {
     PAYMENT_GATEWAY_CONFIG_ERROR("PAYMENT_GATEWAY_CONFIG_ERROR_500", HttpStatus.INTERNAL_SERVER_ERROR, "결제 연동 설정에 문제가 발생했습니다. 관리자에게 문의주세요"),
     PAYMENT_GATEWAY_API_ERROR("PAYMENT_GATEWAY_API_ERROR_500", HttpStatus.INTERNAL_SERVER_ERROR, "결제 게이트웨이 연동 중 오류가 발생했습니다"),
     PAYMENT_GATEWAY_TRANSIENT_ERROR("PAYMENT_GATEWAY_TRANSIENT_ERROR_503", HttpStatus.SERVICE_UNAVAILABLE, "결제 시스템이 일시적으로 불안정합니다. 잠시 후 다시 시도해주세요"),
+    PAYMENT_GATEWAY_UNAVAILABLE("PAYMENT_GATEWAY_UNAVAILABLE_503", HttpStatus.SERVICE_UNAVAILABLE, "결제 시스템 장애로 지금은 결제를 진행할 수 없습니다. 잠시 후 다시 시도해주세요"),
 
     // 지갑 - 성공
     WALLET_SUMMARY_SUCCESS("WALLET_SUMMARY_SUCCESS_200", HttpStatus.OK, "내 지갑 요약 정보 조회 성공했습니다"),

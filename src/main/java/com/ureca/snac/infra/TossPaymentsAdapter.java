@@ -18,19 +18,27 @@ import com.ureca.snac.payment.port.out.exception.GatewayNotCancelableException;
 import com.ureca.snac.payment.port.out.exception.GatewayTransientException;
 import com.ureca.snac.payment.port.out.exception.InsufficientCardBalanceException;
 import com.ureca.snac.payment.port.out.exception.InvalidPaymentCardException;
+import io.github.resilience4j.bulkhead.Bulkhead;
+import io.github.resilience4j.bulkhead.BulkheadFullException;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Primary;
+import org.springframework.retry.RetryContext;
 import org.springframework.retry.annotation.Backoff;
 import org.springframework.retry.annotation.Retryable;
+import org.springframework.retry.support.RetrySynchronizationManager;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 
 import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_API_ERROR;
 import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_CONFIG_ERROR;
+import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_TRANSIENT_ERROR;
+import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_UNAVAILABLE;
 
 /** 토스페이먼츠 어댑터. infra 예외는 이 경계에서 도메인 예외로 바꿈 */
 @Slf4j
@@ -44,6 +52,8 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
     private final TossPaymentsClient tossPaymentsClient;
     private final PaymentCancelMapper paymentCancelMapper;
     private final MeterRegistry meterRegistry;
+    private final CircuitBreaker tossConfirmCircuitBreaker;
+    private final Bulkhead tossConfirmBulkhead;
 
     @Retryable(
             retryFor = {GatewayTransientException.class},
@@ -57,8 +67,14 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
         String result = "success";
         try {
             log.debug("[Toss API] confirmPayment 호출. paymentKey: {}, orderId: {}", paymentKey, orderId);
-            TossConfirmResponse tossResponse = tossPaymentsClient.confirmPayment(paymentKey, orderId, amount);
+            // 상한이 바깥이라 꽉 찬 거절은 차단기 실패율에 섞이지 않음
+            TossConfirmResponse tossResponse = tossConfirmBulkhead.executeSupplier(
+                    () -> tossConfirmCircuitBreaker.executeSupplier(
+                            () -> tossPaymentsClient.confirmPayment(paymentKey, orderId, amount)));
             return new PaymentConfirmResult(tossResponse.paymentKey(), tossResponse.method(), tossResponse.approvedAt());
+        } catch (CallNotPermittedException | BulkheadFullException e) {
+            result = "rejected";
+            throw rejection(e);
         } catch (TossRetryableException | ResourceAccessException e) {
             // 응답 없이 끊겨도 같은 멱등키로 다시 보내면 첫 결과를 받음
             result = "fail";
@@ -84,6 +100,14 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
                     .tag("method", "confirm").tag("result", result)
                     .register(meterRegistry).increment();
         }
+    }
+
+    // 앞 시도가 끊겨 토스가 승인했을 수 있으면 일시 오류. 같은 주문으로 다시 하면 같은 멱등키로 첫 결과를 받음
+    private ExternalApiException rejection(Exception e) {
+        RetryContext context = RetrySynchronizationManager.getContext();
+        boolean retried = context != null && context.getRetryCount() > 0;
+        return new ExternalApiException(retried ? PAYMENT_GATEWAY_TRANSIENT_ERROR : PAYMENT_GATEWAY_UNAVAILABLE,
+                e.getMessage(), e);
     }
 
     @Retryable(

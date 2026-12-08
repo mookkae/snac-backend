@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,7 +30,9 @@ public class FakeTossServer {
         /** 승인하지 않고 500 */
         FAIL,
         /** 이미 승인된 결제라 400 ALREADY_PROCESSED_PAYMENT */
-        ALREADY_PROCESSED
+        ALREADY_PROCESSED,
+        /** 카드 정보 오류로 400 INVALID_CARD_NUMBER */
+        REJECT_CARD
     }
 
     private static final String FAILED = "{\"code\":\"FAILED_INTERNAL_SYSTEM_PROCESSING\",\"message\":\"내부 시스템 처리 작업이 실패했습니다.\"}";
@@ -45,6 +48,7 @@ public class FakeTossServer {
     private volatile int failFirstCancels = 0;
     private final Set<String> dropFirstResponse = ConcurrentHashMap.newKeySet();
     private volatile String cancelRejectCode;
+    private volatile Duration confirmHang = Duration.ZERO;
 
     public FakeTossServer() {
         try {
@@ -72,11 +76,17 @@ public class FakeTossServer {
         failFirstCancels = 0;
         dropFirstResponse.clear();
         cancelRejectCode = null;
+        confirmHang = Duration.ZERO;
     }
 
     /** 모든 취소를 이 코드로 403 거절 */
     public void rejectCancels(String code) {
         cancelRejectCode = code;
+    }
+
+    /** 승인 응답을 이만큼 늦춤 */
+    public void hangConfirms(Duration hang) {
+        confirmHang = hang;
     }
 
     /** 첫 승인(confirm)이나 첫 취소(cancel)는 처리만 하고 응답 없이 연결을 끊음 */
@@ -128,12 +138,16 @@ public class FakeTossServer {
             code = storedCode.get(key);
             response = storedBody.get(key);
         } else if (path.equals("/v1/payments/confirm")) {
+            sleep(confirmHang);
             String orderId = body.replaceAll(".*\"orderId\"\\s*:\\s*\"([^\"]+)\".*", "$1");
             Confirm confirm = confirmByOrder.getOrDefault(orderId, Confirm.APPROVE);
             if (confirm == Confirm.ALREADY_PROCESSED) {
                 statusByOrder.put(orderId, "DONE");
                 code = 400;
                 response = "{\"code\":\"ALREADY_PROCESSED_PAYMENT\",\"message\":\"이미 처리된 결제 입니다.\"}";
+            } else if (confirm == Confirm.REJECT_CARD) {
+                code = 400;
+                response = "{\"code\":\"INVALID_CARD_NUMBER\",\"message\":\"카드번호를 다시 확인해주세요.\"}";
             } else if (confirm == Confirm.FAIL) {
                 code = 500;
                 response = FAILED;
@@ -191,6 +205,14 @@ public class FakeTossServer {
         exchange.sendResponseHeaders(code, bytes.length);
         try (OutputStream os = exchange.getResponseBody()) {
             os.write(bytes);
+        }
+    }
+
+    private static void sleep(Duration duration) {
+        try {
+            Thread.sleep(duration.toMillis());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
