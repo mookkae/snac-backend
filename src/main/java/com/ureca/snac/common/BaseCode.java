@@ -342,6 +342,7 @@ public enum BaseCode {
     ATTACHMENT_PRESIGNED_UPLOAD_URL_ISSUED("ATTACHMENT_PRESIGNED__UPLOAD_URL_ISSUED_200", HttpStatus.OK, "s3 업로드를 위한 URL이 발급되었습니다."),
 
     // 서버 내부 예외
+    SERVICE_TEMPORARILY_UNAVAILABLE("SERVICE_TEMPORARILY_UNAVAILABLE_503", HttpStatus.SERVICE_UNAVAILABLE, "일시적으로 요청을 처리할 수 없습니다. 잠시 후 다시 시도해주세요"),
     INTERNAL_SERVER_ERROR("INTERNAL_SERVER_ERROR_500", HttpStatus.INTERNAL_SERVER_ERROR, "서버 내부 오류가 발생했습니다. 잠시 후 다시 시도해주세요.");
     private final String code;
     private final HttpStatus status;
