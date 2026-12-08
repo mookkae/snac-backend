@@ -2,6 +2,7 @@ package com.ureca.snac.payment.listener;
 
 import com.ureca.snac.payment.event.alert.AutoCancelFailureEvent;
 import com.ureca.snac.payment.event.alert.CompensationFailureEvent;
+import com.ureca.snac.payment.event.alert.TossConfirmCircuitOpenedEvent;
 import com.ureca.snac.payment.service.PaymentAlertNotifier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -34,6 +35,15 @@ public class CriticalPaymentFailureAlertListener {
             paymentAlertNotifier.alertCompensationFailure(event);
         } catch (Exception e) {
             log.error("[CRITICAL ALERT FAILURE] 보상 처리 실패 알림 발송 실패. paymentId: {}", event.paymentId(), e);
+        }
+    }
+
+    @EventListener
+    public void handleTossConfirmCircuitOpened(TossConfirmCircuitOpenedEvent event) {
+        try {
+            paymentAlertNotifier.alertTossConfirmCircuitOpened();
+        } catch (Exception e) {
+            log.error("[CRITICAL ALERT FAILURE] 토스 승인 차단 알림 발송 실패", e);
         }
     }
 }

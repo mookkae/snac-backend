@@ -101,8 +101,13 @@ dependencies {
     implementation(platform("software.amazon.awssdk:bom:2.25.38"))
     implementation "software.amazon.awssdk:s3"
 
-    // Srping retry
+    // Spring Retry
     implementation 'org.springframework.retry:spring-retry'
+
+    // 토스 승인 장애 차단
+    implementation 'io.github.resilience4j:resilience4j-circuitbreaker:2.4.0'
+    implementation 'io.github.resilience4j:resilience4j-bulkhead:2.4.0'
+    implementation 'io.github.resilience4j:resilience4j-micrometer:2.4.0'
     implementation 'org.springframework:spring-aspects'
 }
 
@@ -161,7 +166,7 @@ jacocoTestCoverageVerification {
             limit {
                 counter = 'LINE'
                 value = 'COVEREDRATIO'
-                minimum = 0.00 // 담당 도메인은 80% 사수!
+                minimum = 0.00
             }
 
             // 검증에서도 동일한 도메인만 남기기 위해 리포트와 동일한 includes 설정
