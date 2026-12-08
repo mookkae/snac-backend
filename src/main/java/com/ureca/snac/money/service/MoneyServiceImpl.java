@@ -26,6 +26,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 import static com.ureca.snac.common.BaseCode.PAYMENT_INTERNAL_ERROR;
+import static com.ureca.snac.common.BaseCode.PAYMENT_REFUNDED_AFTER_FAILURE;
 
 /**
  * 머니 충전 서비스 Fail-Fast
@@ -69,14 +70,6 @@ public class MoneyServiceImpl implements MoneyService {
                 .build();
     }
 
-    /**
-     * 머니 충전 처리 Fail-Fast
-     * <p>
-     * 1. 트랜잭션 내에서 Payment 검증 (FOR UPDATE 락)
-     * 2. 트랜잭션 밖에서 Toss 승인 요청 (DB 커넥션 점유 방지)
-     * 3. DB 저장 (실패 시 Auto-Cancel)
-     * 트랜잭션 검증은 findAndValidateForConfirmation()에 위임
-     */
     @Override
     public MoneyRechargeSuccessResponse processRechargeSuccess(
             String paymentKey, String orderId, Long amount, String memberEmail) {
@@ -93,10 +86,9 @@ public class MoneyServiceImpl implements MoneyService {
         try {
             log.info("[머니 충전 처리] 시작. 주문 번호 : {}, 요청 금액 : {}", orderId, amount);
 
-            // 1. 트랜잭션 내에서 Payment 검증
             Payment payment = paymentService.findAndValidateForConfirmation(orderId, paymentKey, amount, memberId);
 
-            // 2. 트랜잭션 밖에서 Toss 승인 요청
+            // 트랜잭션 밖에서 승인: 토스를 기다리는 동안 DB 커넥션을 쥐지 않는다
             // 예외면 승인 여부를 모름. 대사가 paymentKey로 확인해 끝냄
             PaymentConfirmResult confirmResult;
             try {
@@ -113,15 +105,14 @@ public class MoneyServiceImpl implements MoneyService {
                 confirmResult = new PaymentConfirmResult(paymentKey, inquiryResult.method(), inquiryResult.approvedAt());
             }
 
-            // 3. 승인됨. 이후 실패는 머니가 안 들어간 게 확인될 때만 환불
+            // 승인됨. 이후 실패는 머니가 안 들어간 게 확인될 때만 환불
             try {
                 moneyDepositorRetryFacade.deposit(payment.getId(), memberId, confirmResult);
             } catch (PaymentAlreadySuccessException e) {
-                // 정상적인 멱등성 보장 응답: 이미 처리된 결제, DB 장애 아님 → Auto-Cancel 불필요
+                // 이미 처리된 결제라 DB 장애가 아니다: 환불하지 않는다
                 log.info("[머니 충전 처리] 이미 처리된 결제. 멱등성 보장 응답 반환. orderId: {}", orderId);
                 return MoneyRechargeSuccessResponse.of(orderId, paymentKey, amount);
             } catch (Exception e) {
-                // Toss 성공 -> 우리 DB 실패 Auto-Cancel
                 log.error("[결제 누락 위험] Toss 승인 완료 but DB 실패. Auto-Cancel 시도. orderId: {}", orderId);
 
                 boolean claimed = claimForRefund(payment.getId(), orderId);
@@ -132,8 +123,9 @@ public class MoneyServiceImpl implements MoneyService {
                     return MoneyRechargeSuccessResponse.of(orderId, paymentKey, amount);
                 }
                 // 차지했거나 이미 취소돼 머니가 없을 때만 환불. 대사가 잡은 RECONCILING은 대사가 끝낸다
-                if (claimed || paymentStatus == PaymentStatus.CANCELED) {
-                    autoCancelAfterConfirmSuccess(payment, confirmResult.paymentKey(), memberId, e);
+                if ((claimed || paymentStatus == PaymentStatus.CANCELED)
+                        && autoCancelAfterConfirmSuccess(payment, confirmResult.paymentKey(), memberId, e)) {
+                    throw new InternalServerException(PAYMENT_REFUNDED_AFTER_FAILURE);
                 }
                 throw new InternalServerException(PAYMENT_INTERNAL_ERROR);
             }
@@ -171,31 +163,43 @@ public class MoneyServiceImpl implements MoneyService {
         }
     }
 
-    // payment는 detached라 스칼라 필드만 읽음
-    private void autoCancelAfterConfirmSuccess(Payment payment, String paymentKey, Long memberId, Exception cause) {
-
+    // payment는 detached라 스칼라 필드만 읽음. 사용자 돈이 돌아갔으면 true
+    private boolean autoCancelAfterConfirmSuccess(Payment payment, String paymentKey, Long memberId, Exception cause) {
         try {
             paymentGatewayPort.cancelPayment(paymentKey, "Auto-cancel : DB 처리 실패");
+        } catch (AlreadyCanceledPaymentException e) {
+            log.info("[Auto-Cancel] 대사 스케줄러에 의해 이미 환불됨. paymentKey: {}", paymentKey);
+            return true;
+        } catch (Exception cancelException) {
+            publishAutoCancelFailure(payment, paymentKey, memberId, cause, cancelException);
+            return false;
+        }
 
+        try {
             paymentService.markAsCanceled(payment.getId(), "internal error by Auto-cancel");
-
             log.info("[Auto-Cancel 성공] paymentKey: {}", paymentKey);
         } catch (AlreadyCanceledPaymentException e) {
-            // 대사가 먼저 취소를 끝냄, 알림 불필요
             log.info("[Auto-Cancel] 대사 스케줄러에 의해 이미 취소 처리됨. paymentKey: {}", paymentKey);
-        } catch (Exception cancelException) {
-            log.error("[Auto-Cancel 실패] 수동 복구 필요. paymentKey: {}, orderId: {}, amount: {}, 원인: {}, 취소실패원인: {}",
-                    paymentKey, payment.getOrderId(), payment.getAmount(), cause.getMessage(), cancelException.getMessage());
-
-            eventPublisher.publishEvent(new AutoCancelFailureEvent(
-                    payment.getId(),
-                    memberId,
-                    payment.getAmount(),
-                    payment.getOrderId(),
-                    paymentKey,
-                    cause.getMessage(),
-                    cancelException.getMessage()
-            ));
+        } catch (Exception markException) {
+            // 토스는 환불했고 DB만 못 맞춤
+            publishAutoCancelFailure(payment, paymentKey, memberId, cause, markException);
         }
+        return true;
+    }
+
+    private void publishAutoCancelFailure(Payment payment, String paymentKey, Long memberId,
+                                          Exception cause, Exception cancelException) {
+        log.error("[Auto-Cancel 실패] 수동 복구 필요. paymentKey: {}, orderId: {}, amount: {}, 원인: {}, 취소실패원인: {}",
+                paymentKey, payment.getOrderId(), payment.getAmount(), cause.getMessage(), cancelException.getMessage());
+
+        eventPublisher.publishEvent(new AutoCancelFailureEvent(
+                payment.getId(),
+                memberId,
+                payment.getAmount(),
+                payment.getOrderId(),
+                paymentKey,
+                cause.getMessage(),
+                cancelException.getMessage()
+        ));
     }
 }
