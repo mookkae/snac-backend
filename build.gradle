@@ -103,6 +103,11 @@ dependencies {
 
     // Srping retry
     implementation 'org.springframework.retry:spring-retry'
+
+    // 토스 승인 장애 차단
+    implementation 'io.github.resilience4j:resilience4j-circuitbreaker:2.4.0'
+    implementation 'io.github.resilience4j:resilience4j-bulkhead:2.4.0'
+    implementation 'io.github.resilience4j:resilience4j-micrometer:2.4.0'
     implementation 'org.springframework:spring-aspects'
 }
 
