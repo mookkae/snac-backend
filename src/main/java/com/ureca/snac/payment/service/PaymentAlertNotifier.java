@@ -23,7 +23,6 @@ public class PaymentAlertNotifier {
 
     private final SlackNotifier slackNotifier;
 
-    // Auto-Cancel 실패 시 운영자 알림
     public void alertAutoCancelFailure(AutoCancelFailureEvent event) {
         List<SlackField> fields = List.of(
                 SlackField.of("Payment ID", String.valueOf(event.paymentId())),
@@ -77,7 +76,6 @@ public class PaymentAlertNotifier {
         slackNotifier.sendAsync(message);
     }
 
-    // 토스 차단기가 열려 충전 승인과 결제 취소를 토스에 보내지 않기 시작할 때
     public void alertTossCircuitOpened() {
         List<SlackField> fields = List.of(
                 SlackField.longField("상태", "토스 승인·취소가 연달아 실패하거나 느려 충전 승인과 결제 취소를 토스에 보내지 않음. 손님은 결제 시스템 장애 안내를 받고, 취소를 요청한 손님의 머니는 묶이지 않음"),
@@ -90,7 +88,6 @@ public class PaymentAlertNotifier {
         slackNotifier.sendAsync(message);
     }
 
-    // 대사 스케줄러 자동 취소 성공 시 운영자 알림
     public void alertReconciliationAutoCanceled(Long paymentId, String orderId, Long amount, String paymentKey) {
         List<SlackField> fields = List.of(
                 SlackField.of("Payment ID", String.valueOf(paymentId)),
@@ -131,7 +128,6 @@ public class PaymentAlertNotifier {
         slackNotifier.sendAsync(message);
     }
 
-    // 대사 스케줄러 자동 취소 실패 시 운영자 알림
     public void alertReconciliationCancelFailed(Long paymentId, String orderId, Long amount,
                                                 String paymentKey, String errorMessage) {
         List<SlackField> fields = List.of(

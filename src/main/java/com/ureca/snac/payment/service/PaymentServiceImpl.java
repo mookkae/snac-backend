@@ -169,7 +169,6 @@ public class PaymentServiceImpl implements PaymentService {
         payment.cancel(reason);
     }
 
-    /** 승인 전 검증 */
     @Override
     @Transactional
     public Payment findAndValidateForConfirmation(String orderId, String paymentKey, Long amount, Long memberId) {
