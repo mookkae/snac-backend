@@ -174,7 +174,7 @@ class PaymentReconciliationSkipIntegrationTest extends IntegrationTestSupport {
         // given : 요청의 토스 취소는 결과 모름
         String unknown = confirmStarted(prepareOrder());
         String unknownKey = "pk_" + unknown;
-        given(paymentGatewayPort.cancelPayment(anyString(), anyString())).willAnswer(inv -> reason.cancel());
+        given(paymentGatewayPort.cancelPaymentByUser(anyString(), anyString())).willAnswer(inv -> reason.cancel());
         given(paymentGatewayPort.cancelPaymentAttempt(anyString(), anyString(), anyString())).willAnswer(inv -> {
             if (inv.getArgument(0).equals(unknownKey)) {
                 return new PaymentCancelResult(unknownKey, AMOUNT, OffsetDateTime.now(), "대사");

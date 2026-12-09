@@ -34,7 +34,7 @@ class TossConfirmBulkheadIntegrationTest extends TossHttpIntegrationTestSupport 
     private MoneyService moneyService;
 
     @Autowired
-    private Bulkhead tossConfirmBulkhead;
+    private Bulkhead tossBulkhead;
 
     private BulkheadConfig original;
     private Member member;
@@ -43,14 +43,14 @@ class TossConfirmBulkheadIntegrationTest extends TossHttpIntegrationTestSupport 
     @BeforeEach
     void setUp() {
         TOSS.reset();
-        original = tossConfirmBulkhead.getBulkheadConfig();
-        tossConfirmBulkhead.changeConfig(BulkheadConfig.from(original).maxConcurrentCalls(1).build());
+        original = tossBulkhead.getBulkheadConfig();
+        tossBulkhead.changeConfig(BulkheadConfig.from(original).maxConcurrentCalls(1).build());
         member = createMemberWithWallet("bh_");
     }
 
     @AfterEach
     void restore() {
-        tossConfirmBulkhead.changeConfig(original);
+        tossBulkhead.changeConfig(original);
     }
 
     @Test

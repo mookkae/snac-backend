@@ -133,7 +133,7 @@ class PaymentCancelWaitAgeIntegrationTest extends IntegrationTestSupport {
             @Override
             void arrange(PaymentGatewayPort port, WalletService walletService, Payment payment) {
                 // 요청은 결과 모름, 대사는 거절
-                given(port.cancelPayment(anyString(), anyString()))
+                given(port.cancelPaymentByUser(anyString(), anyString()))
                         .willThrow(new GatewayTransientException(new RuntimeException("timeout")));
                 given(port.cancelPaymentAttempt(anyString(), anyString(), anyString()))
                         .willThrow(new GatewayNotCancelableException());
@@ -146,7 +146,7 @@ class PaymentCancelWaitAgeIntegrationTest extends IntegrationTestSupport {
         abstract void arrange(PaymentGatewayPort port, WalletService walletService, Payment payment);
 
         private static void givenCancelAlwaysUnknown(PaymentGatewayPort port) {
-            given(port.cancelPayment(anyString(), anyString()))
+            given(port.cancelPaymentByUser(anyString(), anyString()))
                     .willThrow(new GatewayTransientException(new RuntimeException("timeout")));
             given(port.cancelPaymentAttempt(anyString(), anyString(), anyString()))
                     .willThrow(new GatewayTransientException(new RuntimeException("timeout")));

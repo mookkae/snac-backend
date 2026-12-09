@@ -85,7 +85,7 @@ class TossConfirmCircuitBreakerIntegrationTest extends TossHttpIntegrationTestSu
         charge(orderId);
 
         // then
-        assertThat(tossConfirmCircuitBreaker.getState()).isEqualTo(CircuitBreaker.State.CLOSED);
+        assertThat(tossCircuitBreaker.getState()).isEqualTo(CircuitBreaker.State.CLOSED);
         assertThat(paymentRepository.findByOrderId(orderId).orElseThrow().getStatus()).isEqualTo(PaymentStatus.SUCCESS);
     }
 
@@ -96,7 +96,7 @@ class TossConfirmCircuitBreakerIntegrationTest extends TossHttpIntegrationTestSu
         String orderId = prepareOrder();
         TOSS.authenticated(orderId, Confirm.APPROVE);
         doAnswer(inv -> {
-            tossConfirmCircuitBreaker.transitionToOpenState();
+            tossCircuitBreaker.transitionToOpenState();
             throw new DataAccessResourceFailureException("입금 DB 실패");
         }).when(walletService).depositMoney(anyLong(), anyLong());
 
@@ -113,7 +113,7 @@ class TossConfirmCircuitBreakerIntegrationTest extends TossHttpIntegrationTestSu
         failedCharges(4);
 
         // then
-        verify(paymentAlertNotifier).alertTossConfirmCircuitOpened();
+        verify(paymentAlertNotifier).alertTossCircuitOpened();
     }
 
     private void failedCharges(int count) {

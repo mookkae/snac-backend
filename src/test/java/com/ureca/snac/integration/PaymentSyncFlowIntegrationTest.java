@@ -292,7 +292,7 @@ class PaymentSyncFlowIntegrationTest extends IntegrationTestSupport {
     }
 
     private void mockTossCancel(String paymentKey) {
-        given(paymentGatewayPort.cancelPayment(anyString(), anyString()))
+        given(paymentGatewayPort.cancelPaymentByUser(anyString(), anyString()))
                 .willReturn(new PaymentCancelResult(paymentKey, RECHARGE_AMOUNT, OffsetDateTime.now(), "고객 요청"));
     }
 

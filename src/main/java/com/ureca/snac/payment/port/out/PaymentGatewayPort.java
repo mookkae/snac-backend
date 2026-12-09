@@ -21,13 +21,23 @@ public interface PaymentGatewayPort {
     PaymentConfirmResult confirmPayment(String paymentKey, String orderId, Long amount);
 
     /**
-     * 결제 취소를 요청한다.
+     * 결제 취소를 요청한다. 상한·차단기를 지나지 않아 토스 장애 중에도 보내야 하는 자동 환불이 쓴다.
      *
      * @param paymentKey 결제건 식별키
      * @param reason     취소 사유
      * @return 우리 시스템의 표준 결제 취소응답 DTO
      */
     PaymentCancelResult cancelPayment(String paymentKey, String reason);
+
+    /**
+     * 사용자가 요청한 결제 취소. 토스 상한·차단기를 승인과 함께 지난다.
+     * 자동 환불과 대사는 막지 않으므로 cancelPayment·cancelPaymentAttempt를 쓴다.
+     *
+     * @param paymentKey 결제건 식별키
+     * @param reason     취소 사유
+     * @return 우리 시스템의 표준 결제 취소응답 DTO
+     */
+    PaymentCancelResult cancelPaymentByUser(String paymentKey, String reason);
 
     /**
      * 결제 취소를 한 번의 시도로 요청한다. 토스는 같은 멱등키에 첫 응답을 다시 주므로 시도마다 새 attemptId를 넘긴다.

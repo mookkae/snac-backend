@@ -56,7 +56,7 @@ class TossPaymentsAdapterTest {
     void setUp() {
         meterRegistry = new SimpleMeterRegistry();
         paymentGatewayPort = new TossPaymentsAdapter(tossPaymentsClient, paymentCancelMapper, meterRegistry,
-                CircuitBreaker.ofDefaults("tossConfirm"), Bulkhead.ofDefaults("tossConfirm"));
+                CircuitBreaker.ofDefaults("toss"), Bulkhead.ofDefaults("toss"));
     }
 
     @Nested
