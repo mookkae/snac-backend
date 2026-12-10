@@ -35,8 +35,6 @@ import org.springframework.retry.support.RetrySynchronizationManager;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 
-import java.util.function.Supplier;
-
 import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_API_ERROR;
 import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_CONFIG_ERROR;
 import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_TRANSIENT_ERROR;
@@ -69,8 +67,7 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
         String result = "success";
         try {
             log.debug("[Toss API] confirmPayment 호출. paymentKey: {}, orderId: {}", paymentKey, orderId);
-            TossConfirmResponse tossResponse = throughTossLimit(
-                    () -> tossPaymentsClient.confirmPayment(paymentKey, orderId, amount));
+            TossConfirmResponse tossResponse = confirmThroughTossLimit(paymentKey, orderId, amount);
             return new PaymentConfirmResult(tossResponse.paymentKey(), tossResponse.method(), tossResponse.approvedAt());
         } catch (CallNotPermittedException | BulkheadFullException e) {
             result = "rejected";
@@ -103,8 +100,9 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
     }
 
     // 상한이 바깥이라 꽉 찬 거절은 차단기 실패율에 섞이지 않음
-    private <T> T throughTossLimit(Supplier<T> call) {
-        return tossBulkhead.executeSupplier(() -> tossCircuitBreaker.executeSupplier(call));
+    private TossConfirmResponse confirmThroughTossLimit(String paymentKey, String orderId, Long amount) {
+        return tossBulkhead.executeSupplier(() -> tossCircuitBreaker.executeSupplier(
+                () -> tossPaymentsClient.confirmPayment(paymentKey, orderId, amount)));
     }
 
     // 앞 시도가 끊겨 토스가 처리했을 수 있으면 일시 오류. 같은 요청으로 다시 하면 같은 멱등키로 첫 결과를 받음
@@ -153,8 +151,9 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
         String result = "success";
         try {
             log.debug("[Toss API] cancelPayment 호출. paymentKey: {}", paymentKey);
-            Supplier<TossCancelResponse> call = () -> tossPaymentsClient.cancelPayment(paymentKey, reason, idempotencyKey);
-            TossCancelResponse tossResponse = guarded ? throughTossLimit(call) : call.get();
+            TossCancelResponse tossResponse = guarded
+                    ? cancelThroughTossLimit(paymentKey, reason, idempotencyKey)
+                    : tossPaymentsClient.cancelPayment(paymentKey, reason, idempotencyKey);
             return paymentCancelMapper.toPaymentCancelResponse(tossResponse);
         } catch (CallNotPermittedException | BulkheadFullException e) {
             result = "rejected";
@@ -181,6 +180,11 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
                     .tag("method", "cancel").tag("result", result)
                     .register(meterRegistry).increment();
         }
+    }
+
+    private TossCancelResponse cancelThroughTossLimit(String paymentKey, String reason, String idempotencyKey) {
+        return tossBulkhead.executeSupplier(() -> tossCircuitBreaker.executeSupplier(
+                () -> tossPaymentsClient.cancelPayment(paymentKey, reason, idempotencyKey)));
     }
 
     @Retryable(
