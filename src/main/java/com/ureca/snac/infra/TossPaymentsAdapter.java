@@ -35,6 +35,8 @@ import org.springframework.retry.support.RetrySynchronizationManager;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 
+import java.util.function.Supplier;
+
 import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_API_ERROR;
 import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_CONFIG_ERROR;
 import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_TRANSIENT_ERROR;
@@ -52,8 +54,8 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
     private final TossPaymentsClient tossPaymentsClient;
     private final PaymentCancelMapper paymentCancelMapper;
     private final MeterRegistry meterRegistry;
-    private final CircuitBreaker tossConfirmCircuitBreaker;
-    private final Bulkhead tossConfirmBulkhead;
+    private final CircuitBreaker tossCircuitBreaker;
+    private final Bulkhead tossBulkhead;
 
     @Retryable(
             retryFor = {GatewayTransientException.class},
@@ -67,10 +69,8 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
         String result = "success";
         try {
             log.debug("[Toss API] confirmPayment 호출. paymentKey: {}, orderId: {}", paymentKey, orderId);
-            // 상한이 바깥이라 꽉 찬 거절은 차단기 실패율에 섞이지 않음
-            TossConfirmResponse tossResponse = tossConfirmBulkhead.executeSupplier(
-                    () -> tossConfirmCircuitBreaker.executeSupplier(
-                            () -> tossPaymentsClient.confirmPayment(paymentKey, orderId, amount)));
+            TossConfirmResponse tossResponse = throughTossLimit(
+                    () -> tossPaymentsClient.confirmPayment(paymentKey, orderId, amount));
             return new PaymentConfirmResult(tossResponse.paymentKey(), tossResponse.method(), tossResponse.approvedAt());
         } catch (CallNotPermittedException | BulkheadFullException e) {
             result = "rejected";
@@ -102,7 +102,12 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
         }
     }
 
-    // 앞 시도가 끊겨 토스가 승인했을 수 있으면 일시 오류. 같은 주문으로 다시 하면 같은 멱등키로 첫 결과를 받음
+    // 상한이 바깥이라 꽉 찬 거절은 차단기 실패율에 섞이지 않음
+    private <T> T throughTossLimit(Supplier<T> call) {
+        return tossBulkhead.executeSupplier(() -> tossCircuitBreaker.executeSupplier(call));
+    }
+
+    // 앞 시도가 끊겨 토스가 처리했을 수 있으면 일시 오류. 같은 요청으로 다시 하면 같은 멱등키로 첫 결과를 받음
     private ExternalApiException rejection(Exception e) {
         RetryContext context = RetrySynchronizationManager.getContext();
         boolean retried = context != null && context.getRetryCount() > 0;
@@ -118,7 +123,18 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
     )
     @Override
     public PaymentCancelResult cancelPayment(String paymentKey, String reason) {
-        return cancel(paymentKey, reason, CANCEL_KEY_PREFIX + paymentKey);
+        return cancel(paymentKey, reason, CANCEL_KEY_PREFIX + paymentKey, false);
+    }
+
+    @Retryable(
+            retryFor = {GatewayTransientException.class},
+            maxAttemptsExpression = "${retry.toss.max-attempts}",
+            backoff = @Backoff(delayExpression = "${retry.toss.delay}",
+                    multiplierExpression = "${retry.toss.multiplier}")
+    )
+    @Override
+    public PaymentCancelResult cancelPaymentByUser(String paymentKey, String reason) {
+        return cancel(paymentKey, reason, CANCEL_KEY_PREFIX + paymentKey, true);
     }
 
     @Retryable(
@@ -129,16 +145,20 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
     )
     @Override
     public PaymentCancelResult cancelPaymentAttempt(String paymentKey, String reason, String attemptId) {
-        return cancel(paymentKey, reason, CANCEL_KEY_PREFIX + paymentKey + "-" + attemptId);
+        return cancel(paymentKey, reason, CANCEL_KEY_PREFIX + paymentKey + "-" + attemptId, false);
     }
 
-    private PaymentCancelResult cancel(String paymentKey, String reason, String idempotencyKey) {
+    private PaymentCancelResult cancel(String paymentKey, String reason, String idempotencyKey, boolean guarded) {
         Timer.Sample sample = Timer.start(meterRegistry);
         String result = "success";
         try {
             log.debug("[Toss API] cancelPayment 호출. paymentKey: {}", paymentKey);
-            TossCancelResponse tossResponse = tossPaymentsClient.cancelPayment(paymentKey, reason, idempotencyKey);
+            Supplier<TossCancelResponse> call = () -> tossPaymentsClient.cancelPayment(paymentKey, reason, idempotencyKey);
+            TossCancelResponse tossResponse = guarded ? throughTossLimit(call) : call.get();
             return paymentCancelMapper.toPaymentCancelResponse(tossResponse);
+        } catch (CallNotPermittedException | BulkheadFullException e) {
+            result = "rejected";
+            throw rejection(e);
         } catch (TossRetryableException | ResourceAccessException e) {
             // 응답 없이 끊겨도 같은 멱등키로 다시 보내면 첫 결과를 받음
             result = "fail";

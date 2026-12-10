@@ -77,7 +77,7 @@ class PaymentCancelReconciliationOverlapIntegrationTest extends IntegrationTestS
         AtomicReference<CompletableFuture<Void>> request = new AtomicReference<>();
 
         // given : 요청의 취소는 대사 조회 뒤 거절, 대사의 취소는 성공
-        given(paymentGatewayPort.cancelPayment(eq(payment.getPaymentKey()), anyString())).willAnswer(inv -> {
+        given(paymentGatewayPort.cancelPaymentByUser(eq(payment.getPaymentKey()), anyString())).willAnswer(inv -> {
             requestCancelArrived.countDown();
             reconcileInquiryArrived.await(WAIT_SECONDS, TimeUnit.SECONDS);
             throw new GatewayNotCancelableException();
@@ -98,7 +98,7 @@ class PaymentCancelReconciliationOverlapIntegrationTest extends IntegrationTestS
         waitQuietly(request.get());
 
         // then : 토스 취소는 요청 것 한 번
-        verify(paymentGatewayPort, times(1)).cancelPayment(anyString(), anyString());
+        verify(paymentGatewayPort, times(1)).cancelPaymentByUser(anyString(), anyString());
         verify(paymentGatewayPort, never()).cancelPaymentAttempt(anyString(), anyString(), anyString());
         assertThat(status()).isEqualTo(PaymentStatus.SUCCESS);
         assertThat(balance()).isEqualTo(AMOUNT);
@@ -114,7 +114,7 @@ class PaymentCancelReconciliationOverlapIntegrationTest extends IntegrationTestS
         AtomicReference<CompletableFuture<Void>> request = new AtomicReference<>();
 
         // given : 요청의 취소는 대사 취소 뒤 거절, 대사 취소는 요청이 끝난 뒤 성공
-        given(paymentGatewayPort.cancelPayment(eq(payment.getPaymentKey()), anyString())).willAnswer(inv -> {
+        given(paymentGatewayPort.cancelPaymentByUser(eq(payment.getPaymentKey()), anyString())).willAnswer(inv -> {
             requestCancelArrived.countDown();
             reconcileCancelArrived.await(WAIT_SECONDS, TimeUnit.SECONDS);
             throw new GatewayNotCancelableException();
@@ -135,7 +135,7 @@ class PaymentCancelReconciliationOverlapIntegrationTest extends IntegrationTestS
         waitQuietly(request.get());
 
         // then : 대사 결과대로 취소
-        verify(paymentGatewayPort, times(1)).cancelPayment(anyString(), anyString());
+        verify(paymentGatewayPort, times(1)).cancelPaymentByUser(anyString(), anyString());
         verify(paymentGatewayPort, times(1)).cancelPaymentAttempt(anyString(), anyString(), anyString());
         assertThat(status()).isEqualTo(PaymentStatus.CANCELED);
         assertThat(balance()).isZero();

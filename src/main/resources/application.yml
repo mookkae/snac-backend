@@ -193,8 +193,8 @@ payments:
       # 상한이 차는 지연(상한 × 충전 간격)보다 빠르면 토스가 처리할 수 있어 느린 호출로 세지 않는다
       slow-call-duration: 11400ms
       wait-in-open: 10s
-      # 토스가 멈춰도 다른 기능이 쓸 스레드를 남김(Tomcat 스레드 − 다른 기능 동시 수)
-      max-concurrent-confirms: 190
+      # 토스를 기다리는 승인·취소의 동시 상한. 토스가 멈춰도 다른 기능이 쓸 스레드를 남김(Tomcat 스레드 − 다른 기능 동시 수)
+      max-concurrent-calls: 190
 
 # AES 암호화 설정
 aes:

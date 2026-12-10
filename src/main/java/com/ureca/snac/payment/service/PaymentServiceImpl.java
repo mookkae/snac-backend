@@ -24,6 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.LocalDateTime;
 
+import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_UNAVAILABLE;
+
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -77,7 +79,7 @@ public class PaymentServiceImpl implements PaymentService {
             log.info("[결제 취소] 외부 TOSS API 호출 시작. paymentKey : {}", paymentKey);
             PaymentCancelResult cancelResult;
             try {
-                cancelResult = paymentGatewayPort.cancelPayment(paymentKey, reason);
+                cancelResult = paymentGatewayPort.cancelPaymentByUser(paymentKey, reason);
             } catch (GatewayTransientException e) {
                 // 결과 모름: 동결 유지, 대사가 마무리
                 log.warn("[결제 취소] Toss Unknown 응답 (3회 재시도 소진). " +
@@ -93,6 +95,13 @@ public class PaymentServiceImpl implements PaymentService {
                 }
                 throw e;
             } catch (ExternalApiException e) {
+                // 상한·차단기에 막혀 토스에 안 감: 취소가 일어나지 않아 동결을 풀고 장애로 답함
+                if (e.getBaseCode() == PAYMENT_GATEWAY_UNAVAILABLE) {
+                    log.warn("[결제 취소] 토스 장애로 보내지 않음. frozen 해제 + SUCCESS 복구. paymentId: {}", payment.getId());
+                    paymentInternalService.handleCancellationRejected(payment.getId());
+                    status = "rejected";
+                    throw e;
+                }
                 // 분류 안 된 오류도 결과 모름으로 취급
                 log.error("[결제 취소] 분류되지 않은 외부 API 예외. Fail-Safe: frozen + CANCEL_REQUESTED 유지. paymentId: {}", payment.getId(), e);
                 status = "processing";
@@ -160,7 +169,6 @@ public class PaymentServiceImpl implements PaymentService {
         payment.cancel(reason);
     }
 
-    /** 승인 전 검증 */
     @Override
     @Transactional
     public Payment findAndValidateForConfirmation(String orderId, String paymentKey, Long amount, Long memberId) {

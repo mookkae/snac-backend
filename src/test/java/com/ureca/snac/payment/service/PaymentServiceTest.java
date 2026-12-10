@@ -122,7 +122,7 @@ class PaymentServiceTest {
                     .willReturn(Optional.of(member));
             given(paymentRepository.findByPaymentKeyWithMember(PAYMENT_KEY))
                     .willReturn(Optional.of(successPayment));
-            given(paymentGatewayPort.cancelPayment(PAYMENT_KEY, CANCEL_REASON))
+            given(paymentGatewayPort.cancelPaymentByUser(PAYMENT_KEY, CANCEL_REASON))
                     .willReturn(cancelResult);
 
             // when
@@ -132,7 +132,7 @@ class PaymentServiceTest {
             verify(paymentInternalService, times(1))
                     .prepareForCancellation(successPayment.getId());
             verify(paymentGatewayPort, times(1))
-                    .cancelPayment(PAYMENT_KEY, CANCEL_REASON);
+                    .cancelPaymentByUser(PAYMENT_KEY, CANCEL_REASON);
             verify(paymentInternalService, times(1))
                     .processCancellationInDB(any(Long.class), any(PaymentCancelResponse.class));
 
@@ -149,7 +149,7 @@ class PaymentServiceTest {
                     .willReturn(Optional.of(member));
             given(paymentRepository.findByPaymentKeyWithMember(PAYMENT_KEY))
                     .willReturn(Optional.of(successPayment));
-            given(paymentGatewayPort.cancelPayment(PAYMENT_KEY, CANCEL_REASON))
+            given(paymentGatewayPort.cancelPaymentByUser(PAYMENT_KEY, CANCEL_REASON))
                     .willReturn(cancelResult);
 
             RuntimeException dbException = new RuntimeException("DB Connection Failed");
@@ -184,7 +184,7 @@ class PaymentServiceTest {
                     .willReturn(Optional.of(member));
             given(paymentRepository.findByPaymentKeyWithMember(PAYMENT_KEY))
                     .willReturn(Optional.of(successPayment));
-            given(paymentGatewayPort.cancelPayment(PAYMENT_KEY, CANCEL_REASON))
+            given(paymentGatewayPort.cancelPaymentByUser(PAYMENT_KEY, CANCEL_REASON))
                     .willThrow(new GatewayTransientException(new RuntimeException("timeout")));
 
             // when
@@ -212,7 +212,7 @@ class PaymentServiceTest {
                     .willReturn(Optional.of(member));
             given(paymentRepository.findByPaymentKeyWithMember(PAYMENT_KEY))
                     .willReturn(Optional.of(successPayment));
-            given(paymentGatewayPort.cancelPayment(PAYMENT_KEY, CANCEL_REASON))
+            given(paymentGatewayPort.cancelPaymentByUser(PAYMENT_KEY, CANCEL_REASON))
                     .willThrow(new ExternalApiException(
                             com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_API_ERROR, "네트워크 오류"));
 
@@ -246,7 +246,7 @@ class PaymentServiceTest {
 
             // 외부 API 호출 안 함
             verify(paymentGatewayPort, never())
-                    .cancelPayment(anyString(), anyString());
+                    .cancelPaymentByUser(anyString(), anyString());
         }
 
         @Test
@@ -263,7 +263,7 @@ class PaymentServiceTest {
                     paymentService.cancelPayment(PAYMENT_KEY, CANCEL_REASON, member.getEmail())
             ).isInstanceOf(PaymentNotFoundException.class);
 
-            verify(paymentGatewayPort, never()).cancelPayment(anyString(), anyString());
+            verify(paymentGatewayPort, never()).cancelPaymentByUser(anyString(), anyString());
         }
 
         @Test
@@ -279,7 +279,7 @@ class PaymentServiceTest {
             ).isInstanceOf(MemberNotFoundException.class);
 
             verify(paymentRepository, never()).findByPaymentKeyWithMember(anyString());
-            verify(paymentGatewayPort, never()).cancelPayment(anyString(), anyString());
+            verify(paymentGatewayPort, never()).cancelPaymentByUser(anyString(), anyString());
         }
     }
 

@@ -32,11 +32,11 @@ public abstract class TossHttpIntegrationTestSupport extends IntegrationTestSupp
     protected PaymentAlertNotifier paymentAlertNotifier;
 
     @Autowired
-    protected CircuitBreaker tossConfirmCircuitBreaker;
+    protected CircuitBreaker tossCircuitBreaker;
 
     // 차단기는 컨텍스트에 하나라 앞 테스트의 실패가 쌓여 열린 채 넘어오지 않게
     @BeforeEach
     void resetTossConfirmCircuitBreaker() {
-        tossConfirmCircuitBreaker.reset();
+        tossCircuitBreaker.reset();
     }
 }

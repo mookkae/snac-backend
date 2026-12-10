@@ -238,7 +238,7 @@ class PaymentConcurrencyIntegrationTest extends IntegrationTestSupport {
     }
 
     private void mockTossCancel(String paymentKey) {
-        given(paymentGatewayPort.cancelPayment(anyString(), anyString()))
+        given(paymentGatewayPort.cancelPaymentByUser(anyString(), anyString()))
                 .willReturn(new PaymentCancelResult(paymentKey, RECHARGE_AMOUNT, OffsetDateTime.now(), "동시 취소 테스트"));
     }
 }
