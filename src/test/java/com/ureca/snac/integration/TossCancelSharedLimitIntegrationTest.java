@@ -91,7 +91,7 @@ class TossCancelSharedLimitIntegrationTest extends TossHttpIntegrationTestSuppor
 
         // when & then
         assertThatThrownBy(() -> cancel(payment))
-                .satisfies(e -> assertCode(e, "PAYMENT_GATEWAY_UNAVAILABLE_503"));
+                .satisfies(e -> assertCode(e, "PAYMENT_CANCEL_GATEWAY_UNAVAILABLE_503"));
         assertThat(TOSS.requests()).isEqualTo(requestsBefore);
         assertThat(status(payment)).isEqualTo(PaymentStatus.SUCCESS);
         assertThat(balance(member)).isEqualTo(AMOUNT);
@@ -115,7 +115,7 @@ class TossCancelSharedLimitIntegrationTest extends TossHttpIntegrationTestSuppor
 
             // when & then
             assertThatThrownBy(() -> cancel(payment))
-                    .satisfies(e -> assertCode(e, "PAYMENT_GATEWAY_UNAVAILABLE_503"));
+                    .satisfies(e -> assertCode(e, "PAYMENT_CANCEL_GATEWAY_UNAVAILABLE_503"));
             assertThat(TOSS.executedCancels()).isZero();
             assertThat(frozen(member)).isZero();
             waiting.join();

@@ -12,10 +12,6 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 
-/**
- * 결제 관련 알림 컴포넌트
- * 결제 처리 중 발생하는 치명적인 상황에 대한 Slack 알림 담당
- */
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -78,11 +74,11 @@ public class PaymentAlertNotifier {
 
     public void alertTossCircuitOpened() {
         List<SlackField> fields = List.of(
-                SlackField.longField("상태", "토스 승인·취소가 연달아 실패하거나 느려 충전 승인과 결제 취소를 토스에 보내지 않음. 손님은 결제 시스템 장애 안내를 받고, 취소를 요청한 손님의 머니는 묶이지 않음"),
-                SlackField.longField("조치", "토스 상태 확인. 차단기는 정해진 시간 뒤 시험 호출로 회복을 확인함")
+                SlackField.longField("상태", "토스 승인·사용자 취소가 연달아 실패하거나 느려, 충전 승인과 사용자 취소를 토스에 보내지 않음(자동 환불은 그대로 보냄). 손님은 결제 시스템 장애 안내를 받음"),
+                SlackField.longField("조치", "토스 상태 확인, 길어지면 손님 공지. 차단 전에 답을 못 받은 충전·취소는 직접 처리하지 말 것: 토스가 회복되면 대사가 토스에 물어 끝내고, 오래 남으면 \"확정되지 못한 결제\"·\"끝나지 못한 취소\" 알림이 따로 옴. 차단기는 정해진 시간 뒤 시험 호출로 회복을 확인함")
         );
         SlackAttachment attachment = SlackAttachment.danger(fields);
-        SlackMessage message = SlackMessage.of("CRITICAL: 토스 장애로 충전 승인과 결제 취소를 멈춤", attachment);
+        SlackMessage message = SlackMessage.of("CRITICAL: 토스 장애로 충전 승인과 사용자 취소를 멈춤", attachment);
 
         log.error("[토스 차단] 차단기 열림");
         slackNotifier.sendAsync(message);
