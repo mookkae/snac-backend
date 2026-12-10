@@ -1,11 +1,8 @@
 groups:
   - name: outbox
     rules:
-      # 재발행 기준 + 60초를 넘긴 미발행 이벤트
       - alert: OutboxPublishDelayed
         expr: max(outbox_oldest_pending_age_seconds) > max(outbox_stale_threshold_seconds) + 60
-        labels:
-          severity: critical
         annotations:
           summary: "지갑 생성·가입 보너스 이벤트가 {{ $value | humanizeDuration }}째 발행되지 못하고 있습니다"
           description: "재발행 기준 시간보다 60초 넘게 브로커로 보내지 못한 이벤트가 있습니다. 브로커 상태와 앱 로그의 '[Outbox Scheduler] 브로커 연결 실패'를 확인하세요."
@@ -15,8 +12,6 @@ groups:
       # 정상 최대 나이 + 대사 한 번(5분)을 넘긴 미확정 결제
       - alert: PaymentUnresolved
         expr: max(payment_oldest_unresolved_age_seconds) > max(payment_unresolved_expected_max_seconds) + 300
-        labels:
-          severity: critical
         annotations:
           summary: "충전 결제가 {{ $value | humanizeDuration }}째 확정되지 못하고 있습니다"
           description: "대사가 토스 상태로 확정하지 못한 결제가 있습니다. 토스에서는 결제됐는데 머니가 들어가지 않았거나 환불이 안 됐을 수 있습니다. 앱 로그의 '[대사]' 토스 조회·취소 오류와 토스 결제 내역을 확인하세요."
@@ -24,8 +19,16 @@ groups:
       # 정상 최대 나이 + 대사 한 번(5분)을 넘긴 취소 대기 결제
       - alert: PaymentCancelPending
         expr: max(payment_oldest_cancel_pending_age_seconds) > max(payment_cancel_pending_expected_max_seconds) + 300
-        labels:
-          severity: critical
         annotations:
           summary: "충전 취소가 {{ $value | humanizeDuration }}째 끝나지 못하고 있습니다"
           description: "대사가 토스 상태로 끝내지 못한 취소 대기 결제가 있습니다. 사용자 머니가 동결된 채 묶여 있습니다. 앱 로그의 '[대사]' 토스 조회·취소 오류와 토스 결제 내역을 확인하세요."
+
+  - name: database
+    rules:
+      # 커넥션 대기 초과는 정상 부하에서 0이다. 하나라도 늘면 손님이 503을 받은 것이다
+      - alert: DbConnectionTimeout
+        expr: sum(increase(hikaricp_connections_timeout_total[1m])) > 0
+        annotations:
+          summary: "DB 커넥션을 얻지 못해 요청이 실패하고 있습니다(최근 1분 약 {{ $value | printf \"%.0f\" }}건)"
+          description: "커넥션 대기 시간을 넘겨 실패한 요청이 있습니다. 손님은 503을 받습니다. 토스 승인 뒤 입금 중에 끊긴 충전은 대사가 맞추고, 맞추지 못하면 결제 미확정 알림이 따로 울립니다. MySQL 상태와 앱 로그의 '[DB 연결 실패]', '[서버 오류]'를 확인하세요."
+          resolved_summary: "DB 커넥션 대기 초과가 1분 동안 없어 알림을 끕니다"
