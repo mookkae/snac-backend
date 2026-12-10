@@ -18,9 +18,7 @@ tests:
       - eval_time: 5s
         alertname: OutboxPublishDelayed
         exp_alerts:
-          - exp_labels:
-              severity: critical
-            exp_annotations:
+          - exp_annotations:
               summary: "지갑 생성·가입 보너스 이벤트가 4m 1s째 발행되지 못하고 있습니다"
               description: "재발행 기준 시간보다 60초 넘게 브로커로 보내지 못한 이벤트가 있습니다. 브로커 상태와 앱 로그의 '[Outbox Scheduler] 브로커 연결 실패'를 확인하세요."
 
@@ -39,9 +37,7 @@ tests:
       - eval_time: 0s
         alertname: OutboxPublishDelayed
         exp_alerts:
-          - exp_labels:
-              severity: critical
-            exp_annotations:
+          - exp_annotations:
               summary: "지갑 생성·가입 보너스 이벤트가 4m 1s째 발행되지 못하고 있습니다"
               description: "재발행 기준 시간보다 60초 넘게 브로커로 보내지 못한 이벤트가 있습니다. 브로커 상태와 앱 로그의 '[Outbox Scheduler] 브로커 연결 실패'를 확인하세요."
 
@@ -71,9 +67,7 @@ tests:
       - eval_time: 5s
         alertname: PaymentUnresolved
         exp_alerts:
-          - exp_labels:
-              severity: critical
-            exp_annotations:
+          - exp_annotations:
               summary: "충전 결제가 55m 1s째 확정되지 못하고 있습니다"
               description: "대사가 토스 상태로 확정하지 못한 결제가 있습니다. 토스에서는 결제됐는데 머니가 들어가지 않았거나 환불이 안 됐을 수 있습니다. 앱 로그의 '[대사]' 토스 조회·취소 오류와 토스 결제 내역을 확인하세요."
 
@@ -91,8 +85,59 @@ tests:
       - eval_time: 5s
         alertname: PaymentCancelPending
         exp_alerts:
-          - exp_labels:
-              severity: critical
-            exp_annotations:
+          - exp_annotations:
               summary: "충전 취소가 15m 1s째 끝나지 못하고 있습니다"
               description: "대사가 토스 상태로 끝내지 못한 취소 대기 결제가 있습니다. 사용자 머니가 동결된 채 묶여 있습니다. 앱 로그의 '[대사]' 토스 조회·취소 오류와 토스 결제 내역을 확인하세요."
+
+  # 커넥션 대기 초과가 1건 늘면 다음 평가에서 울린다(for 없음)
+  - interval: 5s
+    input_series:
+      - series: 'hikaricp_connections_timeout_total{instance="a",pool="HikariPool-1"}'
+        values: '0x12 1x12'
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: DbConnectionTimeout
+        exp_alerts: []
+      - eval_time: 65s
+        alertname: DbConnectionTimeout
+        exp_alerts:
+          - exp_annotations:
+              summary: "DB 커넥션을 얻지 못해 요청이 실패하고 있습니다(최근 1분 약 1건)"
+              resolved_summary: "DB 커넥션 대기 초과가 1분 동안 없어 알림을 끕니다"
+              description: "커넥션 대기 시간을 넘겨 실패한 요청이 있습니다. 손님은 503을 받습니다. 토스 승인 뒤 입금 중에 끊긴 충전은 대사가 맞추고, 맞추지 못하면 결제 미확정 알림이 따로 울립니다. MySQL 상태와 앱 로그의 '[DB 연결 실패]', '[서버 오류]'를 확인하세요."
+
+  # 예전 대기 초과로 누적값이 남아 있어도 늘지 않으면 안 울린다(카운터는 앱을 다시 띄울 때까지 줄지 않는다)
+  - interval: 5s
+    input_series:
+      - series: 'hikaricp_connections_timeout_total{instance="a",pool="HikariPool-1"}'
+        values: '14x24'
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: DbConnectionTimeout
+        exp_alerts: []
+
+  # 마지막 대기 초과 뒤 1분이 지나면 꺼진다
+  - interval: 5s
+    input_series:
+      - series: 'hikaricp_connections_timeout_total{instance="a",pool="HikariPool-1"}'
+        values: '0x12 1x24'
+    alert_rule_test:
+      - eval_time: 125s
+        alertname: DbConnectionTimeout
+        exp_alerts: []
+
+  # 서버 2대가 함께 대기 초과를 내도 알림은 1건이다
+  - interval: 5s
+    input_series:
+      - series: 'hikaricp_connections_timeout_total{instance="a",pool="HikariPool-1"}'
+        values: '0x12 1x12'
+      - series: 'hikaricp_connections_timeout_total{instance="b",pool="HikariPool-1"}'
+        values: '0x12 1x12'
+    alert_rule_test:
+      - eval_time: 65s
+        alertname: DbConnectionTimeout
+        exp_alerts:
+          - exp_annotations:
+              summary: "DB 커넥션을 얻지 못해 요청이 실패하고 있습니다(최근 1분 약 2건)"
+              resolved_summary: "DB 커넥션 대기 초과가 1분 동안 없어 알림을 끕니다"
+              description: "커넥션 대기 시간을 넘겨 실패한 요청이 있습니다. 손님은 503을 받습니다. 토스 승인 뒤 입금 중에 끊긴 충전은 대사가 맞추고, 맞추지 못하면 결제 미확정 알림이 따로 울립니다. MySQL 상태와 앱 로그의 '[DB 연결 실패]', '[서버 오류]'를 확인하세요."
