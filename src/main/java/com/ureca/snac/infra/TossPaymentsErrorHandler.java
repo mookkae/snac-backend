@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.client.ClientHttpResponse;
+import org.springframework.lang.NonNull;
 import org.springframework.web.client.ResponseErrorHandler;
 
 import java.io.IOException;
@@ -25,15 +26,15 @@ public class TossPaymentsErrorHandler implements ResponseErrorHandler {
     private final ObjectMapper objectMapper;
 
     @Override
-    public boolean hasError(final ClientHttpResponse response) throws IOException {
+    public boolean hasError(@NonNull final ClientHttpResponse response) throws IOException {
         return response.getStatusCode().is4xxClientError() ||
                 response.getStatusCode().is5xxServerError();
     }
 
     @Override
-    public void handleError(final URI url,
-                            final HttpMethod method,
-                            final ClientHttpResponse response) throws IOException {
+    public void handleError(@NonNull final URI url,
+                            @NonNull final HttpMethod method,
+                            @NonNull final ClientHttpResponse response) throws IOException {
         String responseBody = new String(response.getBody().readAllBytes(),
                 StandardCharsets.UTF_8);
 
@@ -50,6 +51,10 @@ public class TossPaymentsErrorHandler implements ResponseErrorHandler {
         }
 
         TossErrorCode errorCode = TossErrorCode.fromCode(errorResponse.code());
+
+        if (errorCode == TossErrorCode.UNKNOWN && response.getStatusCode().is4xxClientError()) {
+            throw new TossUnlistedClientErrorException();
+        }
 
         if (errorCode.isRetryable()) {
             throw new TossRetryableException();
