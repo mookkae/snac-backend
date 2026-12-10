@@ -35,6 +35,8 @@ import static org.awaitility.Awaitility.await;
  * 2. 차단기가 열려 있으면 사용자 취소는 토스를 부르지 않고 장애로 답하며 머니를 묶지 않는다: 오래 기다리게 하지 않고 사실대로
  * 3. 승인이 상한을 채우면 사용자 취소도 토스를 부르지 않는다: 토스를 기다리는 자리를 한 몫으로 세어 다른 기능 몫을 남김
  * 4. 앞 시도가 토스에 닿은 뒤 막힌 사용자 취소는 처리 중으로 남는다: 토스가 취소했을 수 있어 머니를 풀지 않음
+ * 5. 사용자 취소가 목록에 없는 4xx로 거절돼도 차단기는 열리지 않는다: 거절은 토스 장애가 아님
+ * 6. 목록에 없는 4xx로 거절된 사용자 취소는 토스에 다시 보내지 않는다: 같은 키로 다시 보내도 같은 거절이 옴
  */
 @DisplayName("사용자 취소 토스 상한·차단기 공유 통합 테스트")
 class TossCancelSharedLimitIntegrationTest extends TossHttpIntegrationTestSupport {
@@ -142,6 +144,43 @@ class TossCancelSharedLimitIntegrationTest extends TossHttpIntegrationTestSuppor
         assertThat(processing).isTrue();
         assertThat(status(payment)).isEqualTo(PaymentStatus.CANCEL_REQUESTED);
         assertThat(frozen(member)).isEqualTo(AMOUNT);
+    }
+
+    @Test
+    @DisplayName("시나리오 5 : 사용자 취소가 목록에 없는 4xx로 연달아 거절돼도 차단기가 열리지 않아, 그다음 충전과 다른 취소는 토스에 닿는다")
+    void scenario5_unlistedRejectsDoNotOpenBreaker() {
+        // given : 장애로 3번씩 셌다면 실패 12번으로 설정의 최소 호출 수를 넘었을 수
+        TOSS.rejectCancels("NOT_AVAILABLE_BANK");
+        for (int i = 0; i < 4; i++) {
+            cancel(chargedPayment(newMember()));
+        }
+        TOSS.rejectCancels(null);
+        String orderId = prepareOrder();
+        Payment other = chargedPayment(newMember());
+
+        // when
+        charge(orderId);
+        boolean processing = cancel(other);
+
+        // then
+        assertThat(processing).isFalse();
+        assertThat(TOSS.status(orderId)).isEqualTo("DONE");
+        assertThat(TOSS.executedCancels()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("시나리오 6 : 목록에 없는 4xx로 거절된 사용자 취소는 토스에 다시 보내지 않는다")
+    void scenario6_unlistedRejectIsNotRetried() {
+        // given
+        TOSS.rejectCancels("NOT_AVAILABLE_BANK");
+        Payment payment = chargedPayment(newMember());
+        int requestsBefore = TOSS.requests();
+
+        // when
+        cancel(payment);
+
+        // then
+        assertThat(TOSS.requests()).isEqualTo(requestsBefore + 1);
     }
 
     private Member newMember() {

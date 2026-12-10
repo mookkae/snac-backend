@@ -184,7 +184,16 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
 
     private TossCancelResponse cancelThroughTossLimit(String paymentKey, String reason, String idempotencyKey) {
         return tossBulkhead.executeSupplier(() -> tossCircuitBreaker.executeSupplier(
-                () -> tossPaymentsClient.cancelPayment(paymentKey, reason, idempotencyKey)));
+                () -> cancelForUser(paymentKey, reason, idempotencyKey)));
+    }
+
+    // 목록에 없는 4xx도 거절이라 차단기가 장애로 세지 않게 바꿈. 같은 키로 다시 보내도 같은 거절이라 재시도도 안 함
+    private TossCancelResponse cancelForUser(String paymentKey, String reason, String idempotencyKey) {
+        try {
+            return tossPaymentsClient.cancelPayment(paymentKey, reason, idempotencyKey);
+        } catch (TossUnlistedClientErrorException e) {
+            throw new ExternalApiException(PAYMENT_GATEWAY_API_ERROR, e.getMessage(), e);
+        }
     }
 
     @Retryable(

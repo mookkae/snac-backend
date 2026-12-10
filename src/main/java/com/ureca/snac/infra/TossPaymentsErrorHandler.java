@@ -52,6 +52,10 @@ public class TossPaymentsErrorHandler implements ResponseErrorHandler {
 
         TossErrorCode errorCode = TossErrorCode.fromCode(errorResponse.code());
 
+        if (errorCode == TossErrorCode.UNKNOWN && response.getStatusCode().is4xxClientError()) {
+            throw new TossUnlistedClientErrorException();
+        }
+
         if (errorCode.isRetryable()) {
             throw new TossRetryableException();
         }
