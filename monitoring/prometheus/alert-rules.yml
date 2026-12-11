@@ -23,6 +23,16 @@ groups:
           summary: "충전 취소가 {{ $value | humanizeDuration }}째 끝나지 못하고 있습니다"
           description: "대사가 토스 상태로 끝내지 못한 취소 대기 결제가 있습니다. 사용자 머니가 동결된 채 묶여 있습니다. 앱 로그의 '[대사]' 토스 조회·취소 오류와 토스 결제 내역을 확인하세요."
 
+      # 결제사 쪽 오류는 평소 0이다. 차단기가 열린 1분은 차단기 알림 몫
+      - alert: TossProviderError
+        expr: |
+          sum by (code) (increase(toss_confirm_outcome_total{outcome="provider_error"}[1m])) > 0
+          and on() min(min_over_time(resilience4j_circuitbreaker_state{name="toss",state="closed"}[1m])) == 1
+        annotations:
+          summary: "결제사 쪽 오류로 충전 승인이 실패하고 있습니다({{ $labels.code }}, 최근 1분 약 {{ $value | printf \"%.0f\" }}건)"
+          description: "차단기는 닫혀 있어 다른 손님의 충전은 진행됩니다. 이 오류로 끝난 손님은 '결제 시스템이 일시적으로 불안정합니다' 안내(503)를 받습니다. 앱 로그 '[외부 API 에러]'의 응답 본문과 토스·카드사 공지를 확인하세요. 오류가 늘어 차단기가 열리면 토스 장애 알림이 따로 옵니다."
+          resolved_summary: "결제사 쪽 오류로 끝난 충전이 1분 동안 없어 알림을 끕니다"
+
   - name: database
     rules:
       # 커넥션 대기 초과는 정상 부하에서 0이다. 하나라도 늘면 손님이 503을 받은 것이다

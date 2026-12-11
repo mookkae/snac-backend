@@ -18,7 +18,9 @@ import java.nio.charset.StandardCharsets;
 
 import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_API_ERROR;
 
-/** 토스 API 오류 응답을 infra 예외로 바꿈 */
+/**
+ * 토스 API 오류 응답을 infra 예외로 바꿈
+ */
 @Slf4j
 @RequiredArgsConstructor
 public class TossPaymentsErrorHandler implements ResponseErrorHandler {
@@ -51,13 +53,14 @@ public class TossPaymentsErrorHandler implements ResponseErrorHandler {
         }
 
         TossErrorCode errorCode = TossErrorCode.fromCode(errorResponse.code());
+        TossFailure failure = TossFailure.of(response.getStatusCode(), errorResponse.code());
 
         if (errorCode == TossErrorCode.UNKNOWN && response.getStatusCode().is4xxClientError()) {
-            throw new TossUnlistedClientErrorException();
+            throw new TossUnlistedClientErrorException(failure);
         }
 
         if (errorCode.isRetryable()) {
-            throw new TossRetryableException();
+            throw new TossRetryableException(failure);
         }
 
         switch (errorCode) {

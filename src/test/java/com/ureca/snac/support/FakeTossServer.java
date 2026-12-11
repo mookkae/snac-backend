@@ -23,16 +23,34 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class FakeTossServer {
 
     public enum Confirm {
-        /** 승인하고 200 */
+        /**
+         * 승인하고 200
+         */
         APPROVE,
-        /** 승인했는데 응답은 500 */
+        /**
+         * 승인했는데 응답은 500
+         */
         APPROVE_BUT_FAIL,
-        /** 승인하지 않고 500 */
+        /**
+         * 승인하지 않고 500
+         */
         FAIL,
-        /** 이미 승인된 결제라 400 ALREADY_PROCESSED_PAYMENT */
+        /**
+         * 이미 승인된 결제라 400 ALREADY_PROCESSED_PAYMENT
+         */
         ALREADY_PROCESSED,
-        /** 카드 정보 오류로 400 INVALID_CARD_NUMBER */
-        REJECT_CARD
+        /**
+         * 카드 정보 오류로 400 INVALID_CARD_NUMBER
+         */
+        REJECT_CARD,
+        /**
+         * 카드사 오류로 400 CARD_PROCESSING_ERROR
+         */
+        CARD_PROCESSING_ERROR,
+        /**
+         * 은행 서비스 시간 밖이라 403 NOT_AVAILABLE_BANK
+         */
+        BANK_CLOSED
     }
 
     private static final String FAILED = "{\"code\":\"FAILED_INTERNAL_SYSTEM_PROCESSING\",\"message\":\"내부 시스템 처리 작업이 실패했습니다.\"}";
@@ -79,28 +97,38 @@ public class FakeTossServer {
         confirmHang = Duration.ZERO;
     }
 
-    /** 모든 취소를 이 코드로 403 거절 */
+    /**
+     * 모든 취소를 이 코드로 403 거절
+     */
     public void rejectCancels(String code) {
         cancelRejectCode = code;
     }
 
-    /** 승인 응답을 이만큼 늦춤 */
+    /**
+     * 승인 응답을 이만큼 늦춤
+     */
     public void hangConfirms(Duration hang) {
         confirmHang = hang;
     }
 
-    /** 첫 승인(confirm)이나 첫 취소(cancel)는 처리만 하고 응답 없이 연결을 끊음 */
+    /**
+     * 첫 승인(confirm)이나 첫 취소(cancel)는 처리만 하고 응답 없이 연결을 끊음
+     */
     public void dropFirstResponse(String kind) {
         dropFirstResponse.add(kind);
     }
 
-    /** 결제창 인증까지 마친 결제(IN_PROGRESS)와 승인 요청에 줄 답 */
+    /**
+     * 결제창 인증까지 마친 결제(IN_PROGRESS)와 승인 요청에 줄 답
+     */
     public void authenticated(String orderId, Confirm confirm) {
         statusByOrder.put(orderId, "IN_PROGRESS");
         confirmByOrder.put(orderId, confirm);
     }
 
-    /** 이미 승인된 결제(DONE) */
+    /**
+     * 이미 승인된 결제(DONE)
+     */
     public void approved(String orderId) {
         statusByOrder.put(orderId, "DONE");
     }
@@ -148,6 +176,12 @@ public class FakeTossServer {
             } else if (confirm == Confirm.REJECT_CARD) {
                 code = 400;
                 response = "{\"code\":\"INVALID_CARD_NUMBER\",\"message\":\"카드번호를 다시 확인해주세요.\"}";
+            } else if (confirm == Confirm.CARD_PROCESSING_ERROR) {
+                code = 400;
+                response = "{\"code\":\"CARD_PROCESSING_ERROR\",\"message\":\"카드사에서 오류가 발생했습니다.\"}";
+            } else if (confirm == Confirm.BANK_CLOSED) {
+                code = 403;
+                response = "{\"code\":\"NOT_AVAILABLE_BANK\",\"message\":\"은행 서비스 시간이 아닙니다.\"}";
             } else if (confirm == Confirm.FAIL) {
                 code = 500;
                 response = FAILED;

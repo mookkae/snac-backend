@@ -1,5 +1,7 @@
 route:
   receiver: slack
+  # 묶으면 풀린 뒤에도 다시 들어오는 앞 알림과 주석이 섞여 문구가 비므로 알림마다 따로 보낸다
+  group_by: [ '...' ]
 
 receivers:
   - name: slack
