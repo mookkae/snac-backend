@@ -19,6 +19,7 @@ public record TossConfirmOutcome(
         APPROVED,
         PROVIDER_ERROR,
         DECLINED,
+        MERCHANT_CONFIG,
         REJECTED,
         OTHER;
 
@@ -27,17 +28,26 @@ public record TossConfirmOutcome(
         }
     }
 
-    // 토스 실패는 목록 밖 4xx까지 모두 재시도 예외로 올라와서, 종류는 재시도 여부가 아니라 결제사 쪽인지로 정함
-    public static TossConfirmOutcome failed(TossFailure failure) {
-        return new TossConfirmOutcome(failure.providerSide() ? Kind.PROVIDER_ERROR : Kind.DECLINED, failure.code(), true);
-    }
-
     public static TossConfirmOutcome approved() {
         return new TossConfirmOutcome(Kind.APPROVED, NO_CODE, false);
     }
 
+    // 다시 묻는 목록 밖 4xx도 있어 종류는 결제사 쪽 여부로 정함
+    public static TossConfirmOutcome failed(TossFailure failure) {
+        return new TossConfirmOutcome(failure.providerSide() ? Kind.PROVIDER_ERROR : Kind.DECLINED, failure.code(), true);
+    }
+
     public static TossConfirmOutcome declined() {
         return new TossConfirmOutcome(Kind.DECLINED, NO_CODE, false);
+    }
+
+    // 다시 묻지 않아 첫 시도가 곧 주문의 결과
+    public static TossConfirmOutcome declined(TossFailure failure) {
+        return new TossConfirmOutcome(Kind.DECLINED, failure.code(), false);
+    }
+
+    public static TossConfirmOutcome merchantConfig(TossFailure failure) {
+        return new TossConfirmOutcome(Kind.MERCHANT_CONFIG, failure.code(), false);
     }
 
     public static TossConfirmOutcome rejected() {

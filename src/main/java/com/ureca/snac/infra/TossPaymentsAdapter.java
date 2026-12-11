@@ -16,10 +16,7 @@ import com.ureca.snac.payment.port.out.dto.GatewayPaymentStatus;
 import com.ureca.snac.payment.port.out.dto.PaymentCancelResult;
 import com.ureca.snac.payment.port.out.dto.PaymentConfirmResult;
 import com.ureca.snac.payment.port.out.dto.PaymentInquiryResult;
-import com.ureca.snac.payment.port.out.exception.GatewayNotCancelableException;
-import com.ureca.snac.payment.port.out.exception.GatewayTransientException;
-import com.ureca.snac.payment.port.out.exception.InsufficientCardBalanceException;
-import com.ureca.snac.payment.port.out.exception.InvalidPaymentCardException;
+import com.ureca.snac.payment.port.out.exception.*;
 import io.github.resilience4j.bulkhead.Bulkhead;
 import io.github.resilience4j.bulkhead.BulkheadFullException;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
@@ -97,8 +94,13 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
             result = "fail";
             outcome = TossConfirmOutcome.declined();
             throw new InsufficientCardBalanceException();
-        } catch (TossInvalidApiKeyException e) {
+        } catch (TossDeclinedException e) {
             result = "fail";
+            outcome = TossConfirmOutcome.declined(e.getFailure());
+            throw new GatewayDeclinedException();
+        } catch (TossMerchantConfigException e) {
+            result = "fail";
+            outcome = TossConfirmOutcome.merchantConfig(e.getFailure());
             throw new ExternalApiException(PAYMENT_GATEWAY_CONFIG_ERROR, e.getMessage(), e);
         } catch (Exception e) {
             result = "fail";
@@ -115,7 +117,22 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
     // 상한이 바깥이라 꽉 찬 거절은 차단기 실패율에 섞이지 않음
     private TossConfirmResponse confirmThroughTossLimit(String paymentKey, String orderId, Long amount) {
         return tossBulkhead.executeSupplier(() -> tossCircuitBreaker.executeSupplier(
-                () -> tossPaymentsClient.confirmPayment(paymentKey, orderId, amount)));
+                () -> confirmForCharge(paymentKey, orderId, amount)));
+    }
+
+    // 다시 물어도 같은 거절·설정 오류는 차단기가 세기 전에 재시도 예외에서 뺌
+    private TossConfirmResponse confirmForCharge(String paymentKey, String orderId, Long amount) {
+        try {
+            return tossPaymentsClient.confirmPayment(paymentKey, orderId, amount);
+        } catch (TossUnlistedClientErrorException e) {
+            if (e.getFailure().customerDecline()) {
+                throw new TossDeclinedException(e.getFailure());
+            }
+            if (e.getFailure().merchantConfig()) {
+                throw new TossMerchantConfigException(e.getFailure());
+            }
+            throw e;
+        }
     }
 
     // 앞 시도가 끊겨 토스가 처리했을 수 있으면 일시 오류. 같은 요청으로 다시 하면 같은 멱등키로 첫 결과를 받음
@@ -186,7 +203,7 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
         } catch (TossNotCancelablePaymentException e) {
             result = "fail";
             throw new GatewayNotCancelableException();
-        } catch (TossInvalidApiKeyException e) {
+        } catch (TossMerchantConfigException e) {
             result = "fail";
             throw new ExternalApiException(PAYMENT_GATEWAY_CONFIG_ERROR, e.getMessage(), e);
         } catch (Exception e) {
@@ -235,7 +252,7 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
         } catch (TossPaymentNotFoundException e) {
             result = "fail";
             throw new PaymentNotFoundException();
-        } catch (TossInvalidApiKeyException e) {
+        } catch (TossMerchantConfigException e) {
             result = "fail";
             throw new ExternalApiException(PAYMENT_GATEWAY_CONFIG_ERROR, e.getMessage(), e);
         } catch (Exception e) {

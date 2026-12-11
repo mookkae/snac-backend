@@ -23,19 +23,32 @@ groups:
           summary: "충전 취소가 {{ $value | humanizeDuration }}째 끝나지 못하고 있습니다"
           description: "대사가 토스 상태로 끝내지 못한 취소 대기 결제가 있습니다. 사용자 머니가 동결된 채 묶여 있습니다. 앱 로그의 '[대사]' 토스 조회·취소 오류와 토스 결제 내역을 확인하세요."
 
-      # 결제사 쪽 오류는 평소 0이다. 차단기가 열린 1분은 차단기 알림 몫
+      # 평소 0, 차단기가 열린 1분은 차단기 알림 몫. 카운터가 첫 건에 생겨 새 시계열도 셈
       - alert: TossProviderError
         expr: |
-          sum by (code) (increase(toss_confirm_outcome_total{outcome="provider_error"}[1m])) > 0
+          (
+            sum by (code) (increase(toss_confirm_outcome_total{outcome="provider_error"}[1m])) > 0
+            or sum by (code) (toss_confirm_outcome_total{outcome="provider_error"} unless toss_confirm_outcome_total{outcome="provider_error"} offset 1m)
+          )
           and on() min(min_over_time(resilience4j_circuitbreaker_state{name="toss",state="closed"}[1m])) == 1
         annotations:
           summary: "결제사 쪽 오류로 충전 승인이 실패하고 있습니다({{ $labels.code }}, 최근 1분 약 {{ $value | printf \"%.0f\" }}건)"
           description: "차단기는 닫혀 있어 다른 손님의 충전은 진행됩니다. 이 오류로 끝난 손님은 '결제 시스템이 일시적으로 불안정합니다' 안내(503)를 받습니다. 앱 로그 '[외부 API 에러]'의 응답 본문과 토스·카드사 공지를 확인하세요. 오류가 늘어 차단기가 열리면 토스 장애 알림이 따로 옵니다."
           resolved_summary: "결제사 쪽 오류로 끝난 충전이 1분 동안 없어 알림을 끕니다"
 
+      # 평소 0, 사람이 고쳐야 함. 카운터가 첫 건에 생겨 새 시계열도 셈
+      - alert: TossMerchantConfigError
+        expr: |
+          sum by (code) (increase(toss_confirm_outcome_total{outcome="merchant_config"}[1m])) > 0
+          or sum by (code) (toss_confirm_outcome_total{outcome="merchant_config"} unless toss_confirm_outcome_total{outcome="merchant_config"} offset 1m)
+        annotations:
+          summary: "가맹점 설정 오류로 충전 승인이 실패하고 있습니다({{ $labels.code }}, 최근 1분 약 {{ $value | printf \"%.0f\" }}건)"
+          description: "토스가 인증 키나 가맹점 등록 정보 문제로 승인을 거절했습니다. 다시 보내도 같은 답이라 재시도하지 않고, 이 오류로 끝난 손님은 '결제 연동 설정에 문제가 발생했습니다' 안내(500)를 받습니다. 앱 로그 '[외부 API 에러]'의 응답 본문과 토스 개발자센터의 키·상점 설정을 확인하세요."
+          resolved_summary: "가맹점 설정 오류로 끝난 충전이 1분 동안 없어 알림을 끕니다"
+
   - name: database
     rules:
-      # 커넥션 대기 초과는 정상 부하에서 0이다. 하나라도 늘면 손님이 503을 받은 것이다
+      # 정상 부하에서 0, 하나면 손님이 503을 받음
       - alert: DbConnectionTimeout
         expr: sum(increase(hikaricp_connections_timeout_total[1m])) > 0
         annotations:

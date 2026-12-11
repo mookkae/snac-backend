@@ -11,10 +11,7 @@ import com.ureca.snac.payment.exception.PaymentAlreadySuccessException;
 import com.ureca.snac.payment.exception.PaymentNotFoundException;
 import com.ureca.snac.payment.port.out.dto.GatewayPaymentStatus;
 import com.ureca.snac.payment.port.out.dto.PaymentInquiryResult;
-import com.ureca.snac.payment.port.out.exception.GatewayNotCancelableException;
-import com.ureca.snac.payment.port.out.exception.GatewayTransientException;
-import com.ureca.snac.payment.port.out.exception.InsufficientCardBalanceException;
-import com.ureca.snac.payment.port.out.exception.InvalidPaymentCardException;
+import com.ureca.snac.payment.port.out.exception.*;
 import io.github.resilience4j.bulkhead.Bulkhead;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -115,15 +112,31 @@ class TossPaymentsAdapterTest {
             }
 
             @Test
-            @DisplayName("예외 : API 키 오류(TossInvalidApiKeyException) -> ExternalApiException(PAYMENT_GATEWAY_CONFIG_ERROR) 변환")
+            @DisplayName("예외 : API 키 오류(TossMerchantConfigException) -> ExternalApiException(PAYMENT_GATEWAY_CONFIG_ERROR) 변환")
             void confirmPayment_ShouldMapInvalidApiKeyException() {
                 given(tossPaymentsClient.confirmPayment(PAYMENT_KEY, ORDER_ID, AMOUNT))
-                        .willThrow(new TossInvalidApiKeyException());
+                        .willThrow(new TossMerchantConfigException(new TossFailure("INVALID_API_KEY", false)));
 
                 assertThatThrownBy(() ->
                         paymentGatewayPort.confirmPayment(PAYMENT_KEY, ORDER_ID, AMOUNT)
                 ).isInstanceOf(ExternalApiException.class)
                         .hasFieldOrPropertyWithValue("baseCode", PAYMENT_GATEWAY_CONFIG_ERROR);
+            }
+
+            @Test
+            @DisplayName("예외 : 목록 밖 손님 거절(REJECT_CARD_PAYMENT) -> GatewayDeclinedException, 코드를 든 declined 1")
+            void confirmPayment_ShouldMapUnlistedCustomerDecline() {
+                // given
+                given(tossPaymentsClient.confirmPayment(PAYMENT_KEY, ORDER_ID, AMOUNT))
+                        .willThrow(new TossUnlistedClientErrorException(new TossFailure("REJECT_CARD_PAYMENT", false)));
+
+                // when & then
+                assertThatThrownBy(() -> paymentGatewayPort.confirmPayment(PAYMENT_KEY, ORDER_ID, AMOUNT))
+                        .isInstanceOf(GatewayDeclinedException.class);
+                verify(tossPaymentsClient, times(1)).confirmPayment(PAYMENT_KEY, ORDER_ID, AMOUNT);
+                // then : 재시도가 없어 첫 시도가 주문의 결과다
+                assertThat(meterRegistry.find("toss_confirm_outcome_total")
+                        .tags("outcome", "declined", "code", "REJECT_CARD_PAYMENT").counter().count()).isEqualTo(1.0);
             }
         }
     }
@@ -161,10 +174,10 @@ class TossPaymentsAdapterTest {
             }
 
             @Test
-            @DisplayName("예외 : API 키 오류(TossInvalidApiKeyException) -> ExternalApiException(PAYMENT_GATEWAY_CONFIG_ERROR) 변환")
+            @DisplayName("예외 : API 키 오류(TossMerchantConfigException) -> ExternalApiException(PAYMENT_GATEWAY_CONFIG_ERROR) 변환")
             void cancelPayment_ShouldMapInvalidApiKeyException() {
                 given(tossPaymentsClient.cancelPayment(PAYMENT_KEY, CANCEL_REASON, "snac-cancel-" + PAYMENT_KEY))
-                        .willThrow(new TossInvalidApiKeyException());
+                        .willThrow(new TossMerchantConfigException(new TossFailure("INVALID_API_KEY", false)));
 
                 assertThatThrownBy(() ->
                         paymentGatewayPort.cancelPayment(PAYMENT_KEY, CANCEL_REASON)
@@ -194,10 +207,10 @@ class TossPaymentsAdapterTest {
             }
 
             @Test
-            @DisplayName("예외 : API 키 오류(TossInvalidApiKeyException) -> ExternalApiException(PAYMENT_GATEWAY_CONFIG_ERROR) 변환")
+            @DisplayName("예외 : API 키 오류(TossMerchantConfigException) -> ExternalApiException(PAYMENT_GATEWAY_CONFIG_ERROR) 변환")
             void inquire_ShouldMapInvalidApiKeyException() {
                 given(tossPaymentsClient.inquirePayment(PAYMENT_KEY))
-                        .willThrow(new TossInvalidApiKeyException());
+                        .willThrow(new TossMerchantConfigException(new TossFailure("INVALID_API_KEY", false)));
 
                 assertThatThrownBy(() ->
                         paymentGatewayPort.inquirePayment(PAYMENT_KEY)

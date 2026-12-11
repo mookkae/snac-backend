@@ -159,6 +159,7 @@ public enum BaseCode {
     // 결제 게이트웨이 피드백 (포트 계층 — 사용자 유발, 결과 확정)
     GATEWAY_INVALID_CARD_INFO("GATEWAY_INVALID_CARD_INFO_400", HttpStatus.BAD_REQUEST, "카드 정보가 유효하지 않습니다. 카드번호나 유효기간 확인해주세요"),
     GATEWAY_INSUFFICIENT_BALANCE("GATEWAY_INSUFFICIENT_BALANCE_400", HttpStatus.BAD_REQUEST, "카드 잔액이 부족합니다"),
+    GATEWAY_PAYMENT_DECLINED("GATEWAY_PAYMENT_DECLINED_400", HttpStatus.BAD_REQUEST, "결제가 거절되었습니다. 카드사나 은행에 확인해주세요"),
 
     // 결제 게이트웨이 시스템 오류 (인프라 계층 — 운영자 확인 필요)
     PAYMENT_GATEWAY_CONFIG_ERROR("PAYMENT_GATEWAY_CONFIG_ERROR_500", HttpStatus.INTERNAL_SERVER_ERROR, "결제 연동 설정에 문제가 발생했습니다. 관리자에게 문의주세요"),
