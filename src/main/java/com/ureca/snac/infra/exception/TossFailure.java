@@ -3,6 +3,9 @@ package com.ureca.snac.infra.exception;
 import com.ureca.snac.infra.exception.TossConfirmErrorCode.Group;
 import org.springframework.http.HttpStatusCode;
 
+import java.util.HashSet;
+import java.util.Set;
+
 /**
  * 토스가 돌려준 오류 코드와, 그것이 결제사(토스·카드사·PG) 쪽 오류인지
  */
@@ -30,6 +33,13 @@ public record TossFailure(
 
     public static TossFailure noResponse() {
         return new TossFailure(NO_RESPONSE, true);
+    }
+
+    // 문서에 있는 결제사 쪽 코드와 응답 없음
+    public static Set<String> documentedProviderSideCodes() {
+        Set<String> codes = new HashSet<>(TossConfirmErrorCode.codesOf(Group.PROVIDER_SIDE));
+        codes.add(NO_RESPONSE);
+        return Set.copyOf(codes);
     }
 
     public boolean customerDecline() {

@@ -1,7 +1,11 @@
 package com.ureca.snac.infra.metric;
 
+import com.ureca.snac.infra.exception.TossConfirmErrorCode;
+import com.ureca.snac.infra.exception.TossConfirmErrorCode.Group;
 import com.ureca.snac.infra.exception.TossFailure;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -56,5 +60,13 @@ public record TossConfirmOutcome(
 
     public static TossConfirmOutcome other() {
         return new TossConfirmOutcome(Kind.OTHER, NO_CODE, false);
+    }
+
+    // 알림이 보는 결과: 알려진 결제사 쪽 오류와 설정 오류
+    public static List<TossConfirmOutcome> alerted() {
+        List<TossConfirmOutcome> outcomes = new ArrayList<>();
+        TossFailure.documentedProviderSideCodes().forEach(code -> outcomes.add(new TossConfirmOutcome(Kind.PROVIDER_ERROR, code, false)));
+        TossConfirmErrorCode.codesOf(Group.MERCHANT_CONFIG).forEach(code -> outcomes.add(new TossConfirmOutcome(Kind.MERCHANT_CONFIG, code, false)));
+        return outcomes;
     }
 }

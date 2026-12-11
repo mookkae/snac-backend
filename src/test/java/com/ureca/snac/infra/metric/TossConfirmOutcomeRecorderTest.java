@@ -24,6 +24,18 @@ class TossConfirmOutcomeRecorderTest {
     }
 
     @Test
+    @DisplayName("기록기가 생길 때 알려진 코드의 결과 카운터가 0으로 있다")
+    void registersKnownCodesAtZero() {
+        // given & when : setUp에서 생성
+
+        // then
+        assertThat(registry.find("toss_confirm_outcome_total")
+                .tags("outcome", "merchant_config", "code", "NOT_REGISTERED_BUSINESS").counter().count()).isZero();
+        assertThat(registry.find("toss_confirm_outcome_total")
+                .tags("outcome", "provider_error", "code", "FAILED_INTERNAL_SYSTEM_PROCESSING").counter().count()).isZero();
+    }
+
+    @Test
     @DisplayName("재시도가 남은 실패는 아직 주문의 결과가 아니라 세지 않는다")
     void doesNotCountFailureWithRetriesLeft() {
         // given
@@ -34,7 +46,8 @@ class TossConfirmOutcomeRecorderTest {
         recorder.record(outcome, 2);
 
         // then
-        assertThat(registry.find("toss_confirm_outcome_total").counters()).isEmpty();
+        assertThat(registry.find("toss_confirm_outcome_total").counters())
+                .allSatisfy(counter -> assertThat(counter.count()).isZero());
     }
 
     @Test
@@ -55,17 +68,18 @@ class TossConfirmOutcomeRecorderTest {
     }
 
     @Test
-    @DisplayName("재시도가 끝난 손님 쪽 실패(목록 밖 403)는 declined로 센다")
-    void countsCustomerSideFailureAsDeclined() {
-        // given : NOT_AVAILABLE_BANK는 목록 밖이라 재시도되고 끝까지 같은 403
+    @DisplayName("재시도가 끝난 결제사 쪽이 아닌 실패(표에 없는 4xx)는 declined로 센다")
+    void countsNonProviderFailureAsDeclined() {
+        // given : 표에 없는 4xx는 다시 묻고 끝까지 같은 답
         TossConfirmOutcome outcome = TossConfirmOutcome.failed(
-                TossFailure.of(HttpStatus.FORBIDDEN, "NOT_AVAILABLE_BANK"));
+                TossFailure.of(HttpStatus.BAD_REQUEST, "SOMETHING_NEW"));
 
         // when
         recorder.record(outcome, MAX_ATTEMPTS);
 
         // then
         assertThat(registry.find("toss_confirm_outcome_total").tags("outcome", "declined").counter()).isNotNull();
-        assertThat(registry.find("toss_confirm_outcome_total").tags("outcome", "provider_error").counters()).isEmpty();
+        assertThat(registry.find("toss_confirm_outcome_total").tags("outcome", "provider_error").counters())
+                .allSatisfy(counter -> assertThat(counter.count()).isZero());
     }
 }
