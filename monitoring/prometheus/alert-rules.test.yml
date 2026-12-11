@@ -213,3 +213,48 @@ tests:
               summary: "결제사 쪽 오류로 충전 승인이 실패하고 있습니다(FAILED_INTERNAL_SYSTEM_PROCESSING, 최근 1분 약 2건)"
               description: "차단기는 닫혀 있어 다른 손님의 충전은 진행됩니다. 이 오류로 끝난 손님은 '결제 시스템이 일시적으로 불안정합니다' 안내(503)를 받습니다. 앱 로그 '[외부 API 에러]'의 응답 본문과 토스·카드사 공지를 확인하세요. 오류가 늘어 차단기가 열리면 토스 장애 알림이 따로 옵니다."
               resolved_summary: "결제사 쪽 오류로 끝난 충전이 1분 동안 없어 알림을 끕니다"
+
+  # 가맹점 설정 오류 첫 1건(카운터가 1로 생김): 코드와 함께 울림
+  - interval: 5s
+    input_series:
+      - series: 'toss_confirm_outcome_total{instance="a",outcome="merchant_config",code="NOT_REGISTERED_BUSINESS"}'
+        values: '_ 1 1'
+    alert_rule_test:
+      - eval_time: 10s
+        alertname: TossMerchantConfigError
+        exp_alerts:
+          - exp_labels:
+              code: NOT_REGISTERED_BUSINESS
+            exp_annotations:
+              summary: "가맹점 설정 오류로 충전 승인이 실패하고 있습니다(NOT_REGISTERED_BUSINESS, 최근 1분 약 1건)"
+              description: "토스가 인증 키나 가맹점 등록 정보 문제로 승인을 거절했습니다. 다시 보내도 같은 답이라 재시도하지 않고, 이 오류로 끝난 손님은 '결제 연동 설정에 문제가 발생했습니다' 안내(500)를 받습니다. 앱 로그 '[외부 API 에러]'의 응답 본문과 토스 개발자센터의 키·상점 설정을 확인하세요."
+              resolved_summary: "가맹점 설정 오류로 끝난 충전이 1분 동안 없어 알림을 끕니다"
+
+  # 설정 오류 하나 뒤 1분 넘게 그대로: 꺼짐
+  - interval: 5s
+    input_series:
+      - series: 'toss_confirm_outcome_total{instance="a",outcome="merchant_config",code="NOT_REGISTERED_BUSINESS"}'
+        values: '_ 1x20'
+    alert_rule_test:
+      - eval_time: 70s
+        alertname: TossMerchantConfigError
+        exp_alerts: [ ]
+
+
+
+  # 앱이 다시 떠 같은 라벨 값이 줄어도(5 → 1): 리셋을 세어 울림
+  - interval: 5s
+    input_series:
+      - series: 'toss_confirm_outcome_total{instance="a",outcome="merchant_config",code="NOT_REGISTERED_BUSINESS"}'
+        values: '5 5 1 1 1'
+    alert_rule_test:
+      - eval_time: 15s
+        alertname: TossMerchantConfigError
+        exp_alerts:
+          - exp_labels:
+              code: NOT_REGISTERED_BUSINESS
+            exp_annotations:
+              summary: "가맹점 설정 오류로 충전 승인이 실패하고 있습니다(NOT_REGISTERED_BUSINESS, 최근 1분 약 1건)"
+              description: "토스가 인증 키나 가맹점 등록 정보 문제로 승인을 거절했습니다. 다시 보내도 같은 답이라 재시도하지 않고, 이 오류로 끝난 손님은 '결제 연동 설정에 문제가 발생했습니다' 안내(500)를 받습니다. 앱 로그 '[외부 API 에러]'의 응답 본문과 토스 개발자센터의 키·상점 설정을 확인하세요."
+              resolved_summary: "가맹점 설정 오류로 끝난 충전이 1분 동안 없어 알림을 끕니다"
+
