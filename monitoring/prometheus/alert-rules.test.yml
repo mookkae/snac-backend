@@ -14,7 +14,7 @@ tests:
     alert_rule_test:
       - eval_time: 0s
         alertname: OutboxPublishDelayed
-        exp_alerts: []
+        exp_alerts: [ ]
       - eval_time: 5s
         alertname: OutboxPublishDelayed
         exp_alerts:
@@ -51,7 +51,7 @@ tests:
     alert_rule_test:
       - eval_time: 0s
         alertname: OutboxPublishDelayed
-        exp_alerts: []
+        exp_alerts: [ ]
 
   # 정상 최대 3,000초: 3,300초까지 안 울림, 3,301초 울림
   - interval: 5s
@@ -63,7 +63,7 @@ tests:
     alert_rule_test:
       - eval_time: 0s
         alertname: PaymentUnresolved
-        exp_alerts: []
+        exp_alerts: [ ]
       - eval_time: 5s
         alertname: PaymentUnresolved
         exp_alerts:
@@ -81,7 +81,7 @@ tests:
     alert_rule_test:
       - eval_time: 0s
         alertname: PaymentCancelPending
-        exp_alerts: []
+        exp_alerts: [ ]
       - eval_time: 5s
         alertname: PaymentCancelPending
         exp_alerts:
@@ -97,7 +97,7 @@ tests:
     alert_rule_test:
       - eval_time: 60s
         alertname: DbConnectionTimeout
-        exp_alerts: []
+        exp_alerts: [ ]
       - eval_time: 65s
         alertname: DbConnectionTimeout
         exp_alerts:
@@ -114,7 +114,7 @@ tests:
     alert_rule_test:
       - eval_time: 60s
         alertname: DbConnectionTimeout
-        exp_alerts: []
+        exp_alerts: [ ]
 
   # 마지막 대기 초과 뒤 1분이 지나면 꺼진다
   - interval: 5s
@@ -124,7 +124,7 @@ tests:
     alert_rule_test:
       - eval_time: 125s
         alertname: DbConnectionTimeout
-        exp_alerts: []
+        exp_alerts: [ ]
 
   # 서버 2대가 함께 대기 초과를 내도 알림은 1건이다
   - interval: 5s
@@ -141,3 +141,75 @@ tests:
               summary: "DB 커넥션을 얻지 못해 요청이 실패하고 있습니다(최근 1분 약 2건)"
               resolved_summary: "DB 커넥션 대기 초과가 1분 동안 없어 알림을 끕니다"
               description: "커넥션 대기 시간을 넘겨 실패한 요청이 있습니다. 손님은 503을 받습니다. 토스 승인 뒤 입금 중에 끊긴 충전은 대사가 맞추고, 맞추지 못하면 결제 미확정 알림이 따로 울립니다. MySQL 상태와 앱 로그의 '[DB 연결 실패]', '[서버 오류]'를 확인하세요."
+
+  # 결제사 쪽 오류 하나, 차단기 내내 닫힘: 코드와 함께 울림
+  - interval: 5s
+    input_series:
+      - series: 'toss_confirm_outcome_total{instance="a",outcome="provider_error",code="FAILED_INTERNAL_SYSTEM_PROCESSING"}'
+        values: '0 1 1'
+      - series: 'resilience4j_circuitbreaker_state{instance="a",name="toss",state="closed"}'
+        values: '1 1 1'
+    alert_rule_test:
+      - eval_time: 10s
+        alertname: TossProviderError
+        exp_alerts:
+          - exp_labels:
+              code: FAILED_INTERNAL_SYSTEM_PROCESSING
+            exp_annotations:
+              summary: "결제사 쪽 오류로 충전 승인이 실패하고 있습니다(FAILED_INTERNAL_SYSTEM_PROCESSING, 최근 1분 약 1건)"
+              description: "차단기는 닫혀 있어 다른 손님의 충전은 진행됩니다. 이 오류로 끝난 손님은 '결제 시스템이 일시적으로 불안정합니다' 안내(503)를 받습니다. 앱 로그 '[외부 API 에러]'의 응답 본문과 토스·카드사 공지를 확인하세요. 오류가 늘어 차단기가 열리면 토스 장애 알림이 따로 옵니다."
+              resolved_summary: "결제사 쪽 오류로 끝난 충전이 1분 동안 없어 알림을 끕니다"
+
+  # 같은 1분 안에 차단기가 열렸다 닫힘: 차단기 알림 몫이라 안 울림
+  - interval: 5s
+    input_series:
+      - series: 'toss_confirm_outcome_total{instance="a",outcome="provider_error",code="FAILED_INTERNAL_SYSTEM_PROCESSING"}'
+        values: '0 1 1'
+      - series: 'resilience4j_circuitbreaker_state{instance="a",name="toss",state="closed"}'
+        values: '1 0 1'
+    alert_rule_test:
+      - eval_time: 10s
+        alertname: TossProviderError
+        exp_alerts: [ ]
+
+  # 오류 하나 뒤 1분 넘게 그대로: 꺼짐
+  - interval: 5s
+    input_series:
+      - series: 'toss_confirm_outcome_total{instance="a",outcome="provider_error",code="FAILED_INTERNAL_SYSTEM_PROCESSING"}'
+        values: '0 1x20'
+      - series: 'resilience4j_circuitbreaker_state{instance="a",name="toss",state="closed"}'
+        values: '1x21'
+    alert_rule_test:
+      - eval_time: 70s
+        alertname: TossProviderError
+        exp_alerts: [ ]
+
+  # 서버 a·b가 같은 코드 하나씩, a가 다른 코드 하나: 코드마다 알림 하나
+  - interval: 5s
+    input_series:
+      - series: 'toss_confirm_outcome_total{instance="a",outcome="provider_error",code="FAILED_INTERNAL_SYSTEM_PROCESSING"}'
+        values: '0 1 1'
+      - series: 'toss_confirm_outcome_total{instance="b",outcome="provider_error",code="FAILED_INTERNAL_SYSTEM_PROCESSING"}'
+        values: '0 1 1'
+      - series: 'toss_confirm_outcome_total{instance="a",outcome="provider_error",code="CARD_PROCESSING_ERROR"}'
+        values: '0 1 1'
+      - series: 'resilience4j_circuitbreaker_state{instance="a",name="toss",state="closed"}'
+        values: '1 1 1'
+      - series: 'resilience4j_circuitbreaker_state{instance="b",name="toss",state="closed"}'
+        values: '1 1 1'
+    alert_rule_test:
+      - eval_time: 10s
+        alertname: TossProviderError
+        exp_alerts:
+          - exp_labels:
+              code: CARD_PROCESSING_ERROR
+            exp_annotations:
+              summary: "결제사 쪽 오류로 충전 승인이 실패하고 있습니다(CARD_PROCESSING_ERROR, 최근 1분 약 1건)"
+              description: "차단기는 닫혀 있어 다른 손님의 충전은 진행됩니다. 이 오류로 끝난 손님은 '결제 시스템이 일시적으로 불안정합니다' 안내(503)를 받습니다. 앱 로그 '[외부 API 에러]'의 응답 본문과 토스·카드사 공지를 확인하세요. 오류가 늘어 차단기가 열리면 토스 장애 알림이 따로 옵니다."
+              resolved_summary: "결제사 쪽 오류로 끝난 충전이 1분 동안 없어 알림을 끕니다"
+          - exp_labels:
+              code: FAILED_INTERNAL_SYSTEM_PROCESSING
+            exp_annotations:
+              summary: "결제사 쪽 오류로 충전 승인이 실패하고 있습니다(FAILED_INTERNAL_SYSTEM_PROCESSING, 최근 1분 약 2건)"
+              description: "차단기는 닫혀 있어 다른 손님의 충전은 진행됩니다. 이 오류로 끝난 손님은 '결제 시스템이 일시적으로 불안정합니다' 안내(503)를 받습니다. 앱 로그 '[외부 API 에러]'의 응답 본문과 토스·카드사 공지를 확인하세요. 오류가 늘어 차단기가 열리면 토스 장애 알림이 따로 옵니다."
+              resolved_summary: "결제사 쪽 오류로 끝난 충전이 1분 동안 없어 알림을 끕니다"
