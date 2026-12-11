@@ -5,6 +5,7 @@ import com.ureca.snac.infra.dto.response.TossInquiryResponse;
 import com.ureca.snac.infra.exception.*;
 import com.ureca.snac.infra.fixture.TossResponseFixture;
 import com.ureca.snac.infra.mapper.PaymentCancelMapper;
+import com.ureca.snac.infra.metric.TossConfirmOutcomeRecorder;
 import com.ureca.snac.payment.exception.AlreadyCanceledPaymentException;
 import com.ureca.snac.payment.exception.PaymentAlreadySuccessException;
 import com.ureca.snac.payment.exception.PaymentNotFoundException;
@@ -25,7 +26,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-
 
 import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_CONFIG_ERROR;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -56,7 +56,7 @@ class TossPaymentsAdapterTest {
     void setUp() {
         meterRegistry = new SimpleMeterRegistry();
         paymentGatewayPort = new TossPaymentsAdapter(tossPaymentsClient, paymentCancelMapper, meterRegistry,
-                CircuitBreaker.ofDefaults("toss"), Bulkhead.ofDefaults("toss"));
+                CircuitBreaker.ofDefaults("toss"), Bulkhead.ofDefaults("toss"), new TossConfirmOutcomeRecorder(meterRegistry, 3));
     }
 
     @Nested
@@ -71,7 +71,7 @@ class TossPaymentsAdapterTest {
             @DisplayName("정상 : TossRetryableException 발생 시 GatewayTransientException 전파")
             void confirmPayment_ShouldRetryOnTossRetryableException() {
                 given(tossPaymentsClient.confirmPayment(PAYMENT_KEY, ORDER_ID, AMOUNT))
-                        .willThrow(new TossRetryableException());
+                        .willThrow(new TossRetryableException(TossFailure.noResponse()));
 
                 assertThatThrownBy(() ->
                         paymentGatewayPort.confirmPayment(PAYMENT_KEY, ORDER_ID, AMOUNT)

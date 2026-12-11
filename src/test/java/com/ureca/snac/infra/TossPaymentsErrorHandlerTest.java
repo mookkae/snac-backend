@@ -66,6 +66,32 @@ class TossPaymentsErrorHandlerTest {
         private static final URI TEST_URI = URI.create("https://api.tosspayments.com/v1/payments/confirm");
 
         @Test
+        @DisplayName("500 응답이면 코드와 결제사 쪽 여부를 든 재시도 예외를 던진다")
+        void handleError_serverError_carriesFailure() throws IOException {
+            // given
+            ClientHttpResponse response = mockResponseWithRawBody(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "{\"code\":\"FAILED_INTERNAL_SYSTEM_PROCESSING\",\"message\":\"내부 시스템 처리 작업이 실패했습니다.\"}");
+
+            // when & then
+            assertThatThrownBy(() -> errorHandler.handleError(TEST_URI, HttpMethod.POST, response))
+                    .isInstanceOfSatisfying(TossRetryableException.class, e ->
+                            assertThat(e.getFailure()).isEqualTo(new TossFailure("FAILED_INTERNAL_SYSTEM_PROCESSING", true)));
+        }
+
+        @Test
+        @DisplayName("목록 밖 4xx는 원래 코드와 손님 쪽 여부를 든 예외를 던진다")
+        void handleError_unlistedClientError_carriesOriginalCode() throws IOException {
+            // given
+            ClientHttpResponse response = mockResponseWithRawBody(HttpStatus.FORBIDDEN,
+                    "{\"code\":\"NOT_AVAILABLE_BANK\",\"message\":\"은행 서비스 시간이 아닙니다.\"}");
+
+            // when & then
+            assertThatThrownBy(() -> errorHandler.handleError(TEST_URI, HttpMethod.POST, response))
+                    .isInstanceOfSatisfying(TossUnlistedClientErrorException.class, e ->
+                            assertThat(e.getFailure()).isEqualTo(new TossFailure("NOT_AVAILABLE_BANK", false)));
+        }
+
+        @Test
         @DisplayName("성공 : retryable 에러코드 -> TossRetryableException")
         void handleError_RetryableCode_ThrowsTossRetryableException() throws Exception {
             ClientHttpResponse response = mockResponseWithBody(

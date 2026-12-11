@@ -6,6 +6,8 @@ import com.ureca.snac.infra.dto.response.TossConfirmResponse;
 import com.ureca.snac.infra.dto.response.TossInquiryResponse;
 import com.ureca.snac.infra.exception.*;
 import com.ureca.snac.infra.mapper.PaymentCancelMapper;
+import com.ureca.snac.infra.metric.TossConfirmOutcome;
+import com.ureca.snac.infra.metric.TossConfirmOutcomeRecorder;
 import com.ureca.snac.payment.exception.AlreadyCanceledPaymentException;
 import com.ureca.snac.payment.exception.PaymentAlreadySuccessException;
 import com.ureca.snac.payment.exception.PaymentNotFoundException;
@@ -35,12 +37,11 @@ import org.springframework.retry.support.RetrySynchronizationManager;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 
-import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_API_ERROR;
-import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_CONFIG_ERROR;
-import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_TRANSIENT_ERROR;
-import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_UNAVAILABLE;
+import static com.ureca.snac.common.BaseCode.*;
 
-/** 토스페이먼츠 어댑터. infra 예외는 이 경계에서 도메인 예외로 바꿈 */
+/**
+ * 토스페이먼츠 어댑터. infra 예외는 이 경계에서 도메인 예외로 바꿈
+ */
 @Slf4j
 @Primary
 @Component
@@ -54,6 +55,7 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
     private final MeterRegistry meterRegistry;
     private final CircuitBreaker tossCircuitBreaker;
     private final Bulkhead tossBulkhead;
+    private final TossConfirmOutcomeRecorder outcomeRecorder;
 
     @Retryable(
             retryFor = {GatewayTransientException.class},
@@ -65,25 +67,35 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
     public PaymentConfirmResult confirmPayment(String paymentKey, String orderId, Long amount) {
         Timer.Sample sample = Timer.start(meterRegistry);
         String result = "success";
+        TossConfirmOutcome outcome = TossConfirmOutcome.other();
         try {
             log.debug("[Toss API] confirmPayment 호출. paymentKey: {}, orderId: {}", paymentKey, orderId);
             TossConfirmResponse tossResponse = confirmThroughTossLimit(paymentKey, orderId, amount);
+            outcome = TossConfirmOutcome.approved();
             return new PaymentConfirmResult(tossResponse.paymentKey(), tossResponse.method(), tossResponse.approvedAt());
         } catch (CallNotPermittedException | BulkheadFullException e) {
             result = "rejected";
+            outcome = TossConfirmOutcome.rejected();
             throw rejection(e);
-        } catch (TossRetryableException | ResourceAccessException e) {
+        } catch (TossRetryableException e) {
+            result = "fail";
+            outcome = TossConfirmOutcome.failed(e.getFailure());
+            throw new GatewayTransientException(e);
+        } catch (ResourceAccessException e) {
             // 응답 없이 끊겨도 같은 멱등키로 다시 보내면 첫 결과를 받음
             result = "fail";
+            outcome = TossConfirmOutcome.failed(TossFailure.noResponse());
             throw new GatewayTransientException(e);
         } catch (TossAlreadyProcessedPaymentException e) {
             result = "fail";
             throw new PaymentAlreadySuccessException();
         } catch (TossInvalidCardInfoException e) {
             result = "fail";
+            outcome = TossConfirmOutcome.declined();
             throw new InvalidPaymentCardException();
         } catch (TossNotEnoughBalanceException e) {
             result = "fail";
+            outcome = TossConfirmOutcome.declined();
             throw new InsufficientCardBalanceException();
         } catch (TossInvalidApiKeyException e) {
             result = "fail";
@@ -96,6 +108,7 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
             Counter.builder("toss_api_call_total")
                     .tag("method", "confirm").tag("result", result)
                     .register(meterRegistry).increment();
+            outcomeRecorder.record(outcome, currentAttempt());
         }
     }
 
@@ -107,10 +120,15 @@ public class TossPaymentsAdapter implements PaymentGatewayPort {
 
     // 앞 시도가 끊겨 토스가 처리했을 수 있으면 일시 오류. 같은 요청으로 다시 하면 같은 멱등키로 첫 결과를 받음
     private ExternalApiException rejection(Exception e) {
-        RetryContext context = RetrySynchronizationManager.getContext();
-        boolean retried = context != null && context.getRetryCount() > 0;
+        boolean retried = currentAttempt() > 1;
         return new ExternalApiException(retried ? PAYMENT_GATEWAY_TRANSIENT_ERROR : PAYMENT_GATEWAY_UNAVAILABLE,
                 e.getMessage(), e);
+    }
+
+    // 단위 시험처럼 재시도 AOP 밖이면 첫 시도
+    private int currentAttempt() {
+        RetryContext context = RetrySynchronizationManager.getContext();
+        return context == null ? 1 : context.getRetryCount() + 1;
     }
 
     @Retryable(
