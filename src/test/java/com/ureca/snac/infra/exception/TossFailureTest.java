@@ -23,7 +23,7 @@ class TossFailureTest {
         assertThat(failure.code()).isEqualTo("FAILED_CARD_COMPANY_RESPONSE");
     }
 
-    // 토스 문서: CARD_PROCESSING_ERROR "카드사에서 오류가 발생했습니다.", PROVIDER_ERROR "일시적인 오류가 발생했습니다."
+    // 문서상 카드사·PG 오류인 400
     @ParameterizedTest(name = "400 {0} 은 결제사 쪽 오류다")
     @ValueSource(strings = {"CARD_PROCESSING_ERROR", "PROVIDER_ERROR"})
     @DisplayName("문서가 카드사·PG 오류라 한 400은 결제사 쪽 오류다")
@@ -35,8 +35,18 @@ class TossFailureTest {
         assertThat(failure.providerSide()).isTrue();
     }
 
-    // 토스 문서: NOT_AVAILABLE_BANK "은행 서비스 시간이 아닙니다.", REJECT_CARD_PAYMENT "한도초과 혹은 잔액부족",
-    // INVALID_CARD_NUMBER "카드번호를 다시 확인해주세요."
+    @Test
+    @DisplayName("응답 없이 끊긴 것은 결제사 쪽 오류이고 코드는 NO_RESPONSE다")
+    void noResponseIsProviderSide() {
+        // given & when
+        TossFailure failure = TossFailure.noResponse();
+
+        // then
+        assertThat(failure.code()).isEqualTo("NO_RESPONSE");
+        assertThat(failure.providerSide()).isTrue();
+    }
+
+    // 은행 시간 밖, 한도·잔액 부족, 카드번호 오류
     @ParameterizedTest(name = "{1} {0} 은 손님 쪽 거절이다")
     @CsvSource({"NOT_AVAILABLE_BANK, 403", "REJECT_CARD_PAYMENT, 403", "INVALID_CARD_NUMBER, 400"})
     @DisplayName("손님 쪽 4xx는 결제사 쪽 오류가 아니다")
@@ -48,14 +58,42 @@ class TossFailureTest {
         assertThat(failure.providerSide()).isFalse();
     }
 
-    @Test
-    @DisplayName("응답 없이 끊긴 것은 결제사 쪽 오류이고 코드는 NO_RESPONSE다")
-    void noResponseIsProviderSide() {
+    // 잔액·한도 부족, 은행 시간 밖, 계좌 잔액 부족, 위험 거래 제한, 일일 한도 초과
+    @ParameterizedTest(name = "403 {0} 은 손님 거절이다")
+    @ValueSource(strings = {"REJECT_CARD_PAYMENT", "NOT_AVAILABLE_BANK", "REJECT_ACCOUNT_PAYMENT", "FDS_ERROR", "EXCEED_MAX_ONE_DAY_AMOUNT"})
+    @DisplayName("목록 밖 손님 거절 코드는 손님 거절이다")
+    void customerDeclines(String code) {
         // given & when
-        TossFailure failure = TossFailure.noResponse();
+        TossFailure failure = TossFailure.of(HttpStatus.FORBIDDEN, code);
 
         // then
-        assertThat(failure.code()).isEqualTo("NO_RESPONSE");
-        assertThat(failure.providerSide()).isTrue();
+        assertThat(failure.customerDecline()).isTrue();
+    }
+
+    // 처리 중·뜻 모호·표에 없는 코드와 결제사 쪽 오류는 다시 묻는다
+    @ParameterizedTest(name = "{1} {0} 은 손님 거절이 아니다")
+    @CsvSource({"IDEMPOTENT_REQUEST_PROCESSING, 409", "ALREADY_PROCESSING_REQUEST, 400", "UNAPPROVED_ORDER_ID, 400",
+            "SOMETHING_NEW, 400", "CARD_PROCESSING_ERROR, 400"})
+    @DisplayName("다시 묻는 코드와 결제사 쪽 코드는 손님 거절이 아니다")
+    void retriedCodesAreNotCustomerDeclines(String code, int status) {
+        // given & when
+        TossFailure failure = TossFailure.of(HttpStatusCode.valueOf(status), code);
+
+        // then
+        assertThat(failure.customerDecline()).isFalse();
+    }
+
+    // 단말기·서브몰·사업자·인증 방식 등 가맹점 등록 정보 오류
+    @ParameterizedTest(name = "{1} {0} 은 가맹점 설정 오류다")
+    @CsvSource({"NOT_FOUND_TERMINAL_ID, 400", "INVALID_UNREGISTERED_SUBMALL, 400", "NOT_REGISTERED_BUSINESS, 400",
+            "INVALID_AUTHORIZE_AUTH, 400", "INCORRECT_BASIC_AUTH_FORMAT, 403", "INVALID_REQUEST, 400"})
+    @DisplayName("가맹점 설정 코드는 가맹점 설정 오류이고 손님 거절이 아니다")
+    void merchantConfigErrors(String code, int status) {
+        // given & when
+        TossFailure failure = TossFailure.of(HttpStatusCode.valueOf(status), code);
+
+        // then
+        assertThat(failure.merchantConfig()).isTrue();
+        assertThat(failure.customerDecline()).isFalse();
     }
 }

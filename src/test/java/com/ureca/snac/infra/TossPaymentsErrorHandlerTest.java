@@ -1,13 +1,14 @@
 package com.ureca.snac.infra;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.ureca.snac.common.exception.ExternalApiException;
 import com.ureca.snac.infra.dto.response.TossErrorResponse;
 import com.ureca.snac.infra.exception.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.client.ClientHttpResponse;
@@ -151,28 +152,19 @@ class TossPaymentsErrorHandlerTest {
                     .isInstanceOf(TossNotEnoughBalanceException.class);
         }
 
-        @Test
-        @DisplayName("성공 : INVALID_API_KEY -> TossInvalidApiKeyException")
-        void handleError_InvalidApiKey_ThrowsTossInvalidApiKeyException() throws Exception {
-            ClientHttpResponse response = mockResponseWithBody(
-                    HttpStatus.UNAUTHORIZED,
-                    new TossErrorResponse("INVALID_API_KEY", "잘못된 API 키", null)
-            );
+        // 목록 안 키·권한 오류
+        @ParameterizedTest(name = "{1} {0} 은 가맹점 설정 예외다")
+        @CsvSource({"INVALID_API_KEY, 400", "UNAUTHORIZED_KEY, 401", "FORBIDDEN_REQUEST, 403"})
+        @DisplayName("목록 안 키·권한 오류는 코드를 든 가맹점 설정 예외를 던진다")
+        void handleError_listedMerchantConfig_carriesCode(String code, int status) throws IOException {
+            // given
+            ClientHttpResponse response = mockResponseWithRawBody(HttpStatus.valueOf(status),
+                    "{\"code\":\"" + code + "\",\"message\":\"설정 오류\"}");
 
+            // when & then
             assertThatThrownBy(() -> errorHandler.handleError(TEST_URI, HttpMethod.POST, response))
-                    .isInstanceOf(TossInvalidApiKeyException.class);
-        }
-
-        @Test
-        @DisplayName("성공 : UNAUTHORIZED_KEY -> TossInvalidApiKeyException")
-        void handleError_UnauthorizedKey_ThrowsTossInvalidApiKeyException() throws Exception {
-            ClientHttpResponse response = mockResponseWithBody(
-                    HttpStatus.UNAUTHORIZED,
-                    new TossErrorResponse("UNAUTHORIZED_KEY", "인증되지 않은 키", null)
-            );
-
-            assertThatThrownBy(() -> errorHandler.handleError(TEST_URI, HttpMethod.POST, response))
-                    .isInstanceOf(TossInvalidApiKeyException.class);
+                    .isInstanceOfSatisfying(TossMerchantConfigException.class, e ->
+                            assertThat(e.getFailure().code()).isEqualTo(code));
         }
 
         @Test
@@ -197,18 +189,6 @@ class TossPaymentsErrorHandlerTest {
 
             assertThatThrownBy(() -> errorHandler.handleError(TEST_URI, HttpMethod.POST, response))
                     .isInstanceOf(TossNotCancelablePaymentException.class);
-        }
-
-        @Test
-        @DisplayName("성공 : 알 수 없는 non-retryable 코드 -> ExternalApiException")
-        void handleError_UnknownNonRetryableCode_ThrowsExternalApiException() throws Exception {
-            ClientHttpResponse response = mockResponseWithBody(
-                    HttpStatus.BAD_REQUEST,
-                    new TossErrorResponse("FORBIDDEN_REQUEST", "금지된 요청", null)
-            );
-
-            assertThatThrownBy(() -> errorHandler.handleError(TEST_URI, HttpMethod.POST, response))
-                    .isInstanceOf(ExternalApiException.class);
         }
 
         @Test

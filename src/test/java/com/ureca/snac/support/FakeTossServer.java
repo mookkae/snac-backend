@@ -50,7 +50,19 @@ public class FakeTossServer {
         /**
          * 은행 서비스 시간 밖이라 403 NOT_AVAILABLE_BANK
          */
-        BANK_CLOSED
+        BANK_CLOSED,
+        /**
+         * 한도초과·잔액부족이라 403 REJECT_CARD_PAYMENT
+         */
+        CARD_DECLINED,
+        /**
+         * 첫 승인은 처리 중이라 409 IDEMPOTENT_REQUEST_PROCESSING(첫 응답으로 저장 안 함), 같은 키로 다시 오면 승인
+         */
+        PROCESSING_THEN_APPROVE,
+        /**
+         * 가맹점 등록 정보 오류라 400 NOT_REGISTERED_BUSINESS
+         */
+        MERCHANT_CONFIG
     }
 
     private static final String FAILED = "{\"code\":\"FAILED_INTERNAL_SYSTEM_PROCESSING\",\"message\":\"내부 시스템 처리 작업이 실패했습니다.\"}";
@@ -65,6 +77,7 @@ public class FakeTossServer {
     private final AtomicInteger requests = new AtomicInteger();
     private volatile int failFirstCancels = 0;
     private final Set<String> dropFirstResponse = ConcurrentHashMap.newKeySet();
+    private final Set<String> processingAnswered = ConcurrentHashMap.newKeySet();
     private volatile String cancelRejectCode;
     private volatile Duration confirmHang = Duration.ZERO;
 
@@ -93,6 +106,7 @@ public class FakeTossServer {
         requests.set(0);
         failFirstCancels = 0;
         dropFirstResponse.clear();
+        processingAnswered.clear();
         cancelRejectCode = null;
         confirmHang = Duration.ZERO;
     }
@@ -182,12 +196,21 @@ public class FakeTossServer {
             } else if (confirm == Confirm.BANK_CLOSED) {
                 code = 403;
                 response = "{\"code\":\"NOT_AVAILABLE_BANK\",\"message\":\"은행 서비스 시간이 아닙니다.\"}";
+            } else if (confirm == Confirm.CARD_DECLINED) {
+                code = 403;
+                response = "{\"code\":\"REJECT_CARD_PAYMENT\",\"message\":\"한도초과 혹은 잔액부족으로 결제에 실패했습니다.\"}";
+            } else if (confirm == Confirm.MERCHANT_CONFIG) {
+                code = 400;
+                response = "{\"code\":\"NOT_REGISTERED_BUSINESS\",\"message\":\"등록되지 않은 사업자 번호입니다.\"}";
+            } else if (confirm == Confirm.PROCESSING_THEN_APPROVE && processingAnswered.add(orderId)) {
+                reply(exchange, 409, "{\"code\":\"IDEMPOTENT_REQUEST_PROCESSING\",\"message\":\"이전 멱등 요청이 처리중입니다.\"}");
+                return;
             } else if (confirm == Confirm.FAIL) {
                 code = 500;
                 response = FAILED;
             } else {
                 statusByOrder.put(orderId, "DONE");
-                code = confirm == Confirm.APPROVE ? 200 : 500;
+                code = confirm == Confirm.APPROVE || confirm == Confirm.PROCESSING_THEN_APPROVE ? 200 : 500;
                 response = code == 200 ? payment(orderId) : FAILED;
             }
             store(key, code, response);
@@ -234,6 +257,10 @@ public class FakeTossServer {
             exchange.close();
             return;
         }
+        reply(exchange, code, response);
+    }
+
+    private static void reply(HttpExchange exchange, int code, String response) throws IOException {
         byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().add("Content-Type", "application/json");
         exchange.sendResponseHeaders(code, bytes.length);

@@ -78,7 +78,8 @@ public class TossPaymentsErrorHandler implements ResponseErrorHandler {
             case INVALID_API_KEY:
             case UNAUTHORIZED_KEY:
             case INVALID_AUTHORIZATION:
-                throw new TossInvalidApiKeyException();
+            case FORBIDDEN_REQUEST:
+                throw new TossMerchantConfigException(failure);
 
             case NOT_FOUND_PAYMENT:
                 throw new TossPaymentNotFoundException();
