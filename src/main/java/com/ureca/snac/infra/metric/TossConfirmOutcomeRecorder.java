@@ -18,6 +18,8 @@ public class TossConfirmOutcomeRecorder {
                                       @Value("${retry.toss.max-attempts}") int maxAttempts) {
         this.meterRegistry = meterRegistry;
         this.maxAttempts = maxAttempts;
+        // 0 표본이 있어야 알림이 첫 오류를 늘어남으로 봄
+        TossConfirmOutcome.alerted().forEach(this::counter);
     }
 
     public void record(TossConfirmOutcome outcome, int attempt) {
@@ -25,10 +27,13 @@ public class TossConfirmOutcomeRecorder {
         if (outcome.retryable() && attempt < maxAttempts) {
             return;
         }
-        Counter.builder("toss_confirm_outcome_total")
+        counter(outcome).increment();
+    }
+
+    private Counter counter(TossConfirmOutcome outcome) {
+        return Counter.builder("toss_confirm_outcome_total")
                 .tag("outcome", outcome.kind().label())
                 .tag("code", outcome.code())
-                .register(meterRegistry)
-                .increment();
+                .register(meterRegistry);
     }
 }

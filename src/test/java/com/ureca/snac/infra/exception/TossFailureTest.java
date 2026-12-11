@@ -4,7 +4,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 
@@ -25,11 +25,11 @@ class TossFailureTest {
 
     // 문서상 카드사·PG 오류인 400
     @ParameterizedTest(name = "400 {0} 은 결제사 쪽 오류다")
-    @ValueSource(strings = {"CARD_PROCESSING_ERROR", "PROVIDER_ERROR"})
+    @EnumSource(value = TossConfirmErrorCode.class, names = {"CARD_PROCESSING_ERROR", "PROVIDER_ERROR"})
     @DisplayName("문서가 카드사·PG 오류라 한 400은 결제사 쪽 오류다")
-    void providerSideClientErrors(String code) {
+    void providerSideClientErrors(TossConfirmErrorCode code) {
         // given & when
-        TossFailure failure = TossFailure.of(HttpStatus.BAD_REQUEST, code);
+        TossFailure failure = TossFailure.of(HttpStatus.BAD_REQUEST, code.name());
 
         // then
         assertThat(failure.providerSide()).isTrue();
@@ -60,11 +60,12 @@ class TossFailureTest {
 
     // 잔액·한도 부족, 은행 시간 밖, 계좌 잔액 부족, 위험 거래 제한, 일일 한도 초과
     @ParameterizedTest(name = "403 {0} 은 손님 거절이다")
-    @ValueSource(strings = {"REJECT_CARD_PAYMENT", "NOT_AVAILABLE_BANK", "REJECT_ACCOUNT_PAYMENT", "FDS_ERROR", "EXCEED_MAX_ONE_DAY_AMOUNT"})
+    @EnumSource(value = TossConfirmErrorCode.class,
+            names = {"REJECT_CARD_PAYMENT", "NOT_AVAILABLE_BANK", "REJECT_ACCOUNT_PAYMENT", "FDS_ERROR", "EXCEED_MAX_ONE_DAY_AMOUNT"})
     @DisplayName("목록 밖 손님 거절 코드는 손님 거절이다")
-    void customerDeclines(String code) {
+    void customerDeclines(TossConfirmErrorCode code) {
         // given & when
-        TossFailure failure = TossFailure.of(HttpStatus.FORBIDDEN, code);
+        TossFailure failure = TossFailure.of(HttpStatus.FORBIDDEN, code.name());
 
         // then
         assertThat(failure.customerDecline()).isTrue();
@@ -84,13 +85,13 @@ class TossFailureTest {
     }
 
     // 단말기·서브몰·사업자·인증 방식 등 가맹점 등록 정보 오류
-    @ParameterizedTest(name = "{1} {0} 은 가맹점 설정 오류다")
-    @CsvSource({"NOT_FOUND_TERMINAL_ID, 400", "INVALID_UNREGISTERED_SUBMALL, 400", "NOT_REGISTERED_BUSINESS, 400",
-            "INVALID_AUTHORIZE_AUTH, 400", "INCORRECT_BASIC_AUTH_FORMAT, 403", "INVALID_REQUEST, 400"})
+    @ParameterizedTest(name = "{0} 은 가맹점 설정 오류다")
+    @EnumSource(value = TossConfirmErrorCode.class, names = {"NOT_FOUND_TERMINAL_ID", "INVALID_UNREGISTERED_SUBMALL",
+            "NOT_REGISTERED_BUSINESS", "INVALID_AUTHORIZE_AUTH", "INCORRECT_BASIC_AUTH_FORMAT", "INVALID_REQUEST"})
     @DisplayName("가맹점 설정 코드는 가맹점 설정 오류이고 손님 거절이 아니다")
-    void merchantConfigErrors(String code, int status) {
+    void merchantConfigErrors(TossConfirmErrorCode code) {
         // given & when
-        TossFailure failure = TossFailure.of(HttpStatusCode.valueOf(status), code);
+        TossFailure failure = TossFailure.of(HttpStatus.BAD_REQUEST, code.name());
 
         // then
         assertThat(failure.merchantConfig()).isTrue();
