@@ -11,6 +11,7 @@ import com.ureca.snac.payment.port.out.dto.PaymentCancelResult;
 import com.ureca.snac.payment.port.out.exception.GatewayTransientException;
 import com.ureca.snac.common.BaseCode;
 import com.ureca.snac.common.exception.ExternalApiException;
+import com.ureca.snac.payment.scheduler.PaymentReconciliationOrchestrator;
 import com.ureca.snac.payment.scheduler.PaymentReconciliationScheduler;
 import com.ureca.snac.support.IntegrationTestSupport;
 import com.ureca.snac.wallet.service.WalletService;
@@ -40,10 +41,11 @@ import static org.mockito.Mockito.verify;
 
 /**
  * 대사와 승인 요청이 같은 결제를 동시에 다룰 때 (기준 0분: 승인 중인 결제도 대사 대상)
- * <p>
  * 1. 입금 중에 대사가 돌면 환불하지 않는다 — 환불 뒤 입금이 끝나면 환불과 머니가 함께 남는다
  * 2. 대사가 먼저 차지하면 결제는 취소되고 머니는 남지 않는다
  * 3. 대사의 환불이 실패해도 다음 대사가 마무리한다
+ * 4. 대사가 읽어 둔 뒤 승인이 시작된 결제는 승인 마감으로 끝내지 않는다 — 끝내면 토스는 승인했는데 충전은 실패로 남는다
+ * 5. 같은 결제를 다시 승인해도 같다 — 승인 검증의 시각 갱신이 빠지면 깨진다
  */
 @DisplayName("대사와 승인 요청 겹침 통합 테스트")
 @TestPropertySource(properties = {
@@ -59,6 +61,9 @@ class PaymentReconciliationOverlapIntegrationTest extends IntegrationTestSupport
 
     @Autowired
     private PaymentReconciliationScheduler scheduler;
+
+    @Autowired
+    private PaymentReconciliationOrchestrator orchestrator;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -158,11 +163,70 @@ class PaymentReconciliationOverlapIntegrationTest extends IntegrationTestSupport
         assertThat(balance()).isZero();
     }
 
+    @Test
+    @DisplayName("시나리오 4 : 대사가 승인 요청 전에 읽어 둔 결제는, 승인이 진행되는 사이 승인 마감이 지났어도 대사가 끝내지 않고 충전이 성공한다")
+    void scenario4_reconcilerSkipsExpiryWhenConfirmStartedAfterRead() {
+        // given : 주문서는 41분 전(승인 마감 지남), 대사가 승인 요청 전 모습(paymentKey 없음)을 읽어 둔다
+        String orderId = prepareExpiredOrder();
+        String paymentKey = "pk_" + orderId;
+        Payment readByReconciler = paymentRepository.findByOrderId(orderId).orElseThrow();
+        // given : 토스가 승인을 처리하는 사이에 대사가 읽어 둔 결제로 대사를 돈다
+        given(paymentGatewayPort.confirmPayment(anyString(), anyString(), anyLong()))
+                .willAnswer(inv -> {
+                    orchestrator.reconcile(readByReconciler);
+                    return TossResponseFixture.createConfirmResult(paymentKey);
+                });
+
+        // when
+        moneyService.processRechargeSuccess(paymentKey, orderId, AMOUNT, member.getEmail());
+
+        // then : 결제는 성공했고 토스 환불은 나가지 않았다
+        Payment result = paymentRepository.findByOrderId(orderId).orElseThrow();
+        assertThat(result.getStatus()).isEqualTo(PaymentStatus.SUCCESS);
+        assertThat(balance()).isEqualTo(AMOUNT);
+        verify(paymentGatewayPort, never()).cancelPayment(anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("시나리오 5 : 앞선 승인 시도로 paymentKey가 남은 결제에 승인이 다시 오면, 대사가 토스에서 진행 중 답을 받아도 끝내지 않고 충전이 성공한다")
+    void scenario5_reconcilerSkipsExpiryWhenConfirmRetriedAfterRead() {
+        // given : 앞선 승인 시도로 paymentKey가 남았고, 대사가 그 모습을 읽어 둔다
+        String orderId = prepareExpiredOrder();
+        String paymentKey = "pk_" + orderId;
+        jdbcTemplate.update("UPDATE payment SET payment_key = ? WHERE order_id = ?", paymentKey, orderId);
+        Payment readByReconciler = paymentRepository.findByOrderId(orderId).orElseThrow();
+        // given : 승인 전이라 토스는 진행 중이라고 답한다
+        given(paymentGatewayPort.inquirePayment(paymentKey))
+                .willReturn(TossResponseFixture.createInquiryResult(paymentKey, orderId, "IN_PROGRESS"));
+        given(paymentGatewayPort.confirmPayment(anyString(), anyString(), anyLong()))
+                .willAnswer(inv -> {
+                    orchestrator.reconcile(readByReconciler);
+                    return TossResponseFixture.createConfirmResult(paymentKey);
+                });
+
+        // when
+        moneyService.processRechargeSuccess(paymentKey, orderId, AMOUNT, member.getEmail());
+
+        // then : 결제는 성공했고 토스 환불은 나가지 않았다
+        Payment result = paymentRepository.findByOrderId(orderId).orElseThrow();
+        assertThat(result.getStatus()).isEqualTo(PaymentStatus.SUCCESS);
+        assertThat(balance()).isEqualTo(AMOUNT);
+        verify(paymentGatewayPort, never()).cancelPayment(anyString(), anyString());
+    }
+
     // 결제창에 오래 머문 사용자의 주문서: 30분 전에 만들어진 것으로 둔다
     private String prepareAgedOrder() {
         String orderId = moneyService.prepareRecharge(new MoneyRechargeRequest(AMOUNT), member.getEmail()).orderId();
         LocalDateTime past = LocalDateTime.now().minusMinutes(30);
         jdbcTemplate.update("UPDATE payment SET created_at = ?, updated_at = ? WHERE order_id = ?", past, past, orderId);
+        return orderId;
+    }
+
+    // 결제창에 오래 머문 사용자의 주문서: 41분 전에 만들어졌고(승인 마감 지남), 6분 전에 마지막으로 다뤄졌다
+    private String prepareExpiredOrder() {
+        String orderId = moneyService.prepareRecharge(new MoneyRechargeRequest(AMOUNT), member.getEmail()).orderId();
+        jdbcTemplate.update("UPDATE payment SET created_at = ?, updated_at = ? WHERE order_id = ?",
+                LocalDateTime.now().minusMinutes(41), LocalDateTime.now().minusMinutes(6), orderId);
         return orderId;
     }
 

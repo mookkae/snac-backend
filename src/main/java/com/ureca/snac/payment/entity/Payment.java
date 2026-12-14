@@ -81,7 +81,6 @@ public class Payment extends BaseTimeEntity {
         this.paymentKey = Objects.requireNonNull(paymentKey);
     }
 
-    // 승인 완료
     public void complete(String paymentKey, PaymentMethod method, OffsetDateTime paidAt) {
         validateNotTerminated();
         this.paymentKey = paymentKey;
@@ -90,7 +89,6 @@ public class Payment extends BaseTimeEntity {
         this.status = PaymentStatus.SUCCESS;
     }
 
-    // SUCCESS -> CANCEL_REQUESTED
     public void requestCancellation(Clock clock) {
         if (!this.status.canTransitionTo(PaymentStatus.CANCEL_REQUESTED)) {
             throw new PaymentNotCancellableException();
@@ -115,6 +113,10 @@ public class Payment extends BaseTimeEntity {
         }
         this.cancelReason = reason;
         this.status = PaymentStatus.CANCELED;
+    }
+
+    public boolean isChangedSince(LocalDateTime readUpdatedAt) {
+        return !Objects.equals(getUpdatedAt(), readUpdatedAt);
     }
 
     public void validateForConfirmation(Long memberId, Long amount) {

@@ -110,7 +110,11 @@ public class PaymentInternalService {
     public boolean cancelPendingPayment(Long paymentId, String cancelReason) {
         Payment payment = paymentRepository.findByIdForUpdate(paymentId)
                 .orElseThrow(PaymentNotFoundException::new);
+        return cancelLocked(payment, cancelReason);
+    }
 
+    private boolean cancelLocked(Payment payment, String cancelReason) {
+        Long paymentId = payment.getId();
         if (payment.getStatus() != PaymentStatus.PENDING && payment.getStatus() != PaymentStatus.RECONCILING) {
             log.info("[대사] 이미 처리된 결제 건 스킵. paymentId: {}, status: {}", paymentId, payment.getStatus());
             return false;
@@ -120,6 +124,18 @@ public class PaymentInternalService {
         metricRecorder.increment("payment_reconciliation_resolved_total");
         log.info("[대사] PENDING 결제 로컬 취소 완료. paymentId: {}, reason: {}", paymentId, cancelReason);
         return true;
+    }
+
+    /** 대사의 승인 마감 만료, 읽은 뒤 바뀌었으면 false */
+    @Transactional
+    public boolean expirePendingPayment(Long paymentId, LocalDateTime readUpdatedAt, String cancelReason) {
+        Payment payment = paymentRepository.findByIdForUpdate(paymentId)
+                .orElseThrow(PaymentNotFoundException::new);
+        if (payment.isChangedSince(readUpdatedAt)) {
+            log.info("[대사] 읽은 뒤 바뀐 결제. 승인 마감 만료 안 함. paymentId: {}", paymentId);
+            return false;
+        }
+        return cancelLocked(payment, cancelReason);
     }
 
     /** 요청의 취소 거절 복구, false면 대사가 차지해 되돌리지 않음 */
