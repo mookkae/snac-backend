@@ -99,7 +99,8 @@ public class PaymentReconciliationOrchestrator {
             return;
         }
         log.info("[대사] {}. 승인 마감이 지나 로컬 취소 진행. orderId: {}", reason, orderId);
-        paymentInternalService.cancelPendingPayment(payment.getId(),
+        // 읽어 둔 뒤 승인이 시작됐으면 그 승인이 끝낸다
+        paymentInternalService.expirePendingPayment(payment.getId(), payment.getUpdatedAt(),
                 "대사: " + reason + ", 승인 마감 지남 (orderId: " + orderId + ")");
     }
 
