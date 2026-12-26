@@ -51,41 +51,148 @@ tests:
         alertname: OutboxPublishDelayed
         exp_alerts: [ ]
 
-  # 정상 최대 3,000초: 3,300초까지 안 울림, 3,301초 울림
+  # 5초에 생긴 결제(정상 최대 3,000초)는 3,300초, 5초에 요청한 취소(600초)는 900초까지 안 울림
   - interval: 5s
     input_series:
-      - series: 'payment_oldest_unresolved_age_seconds{instance="a"}'
-        values: '3300 3301'
+      - series: 'payment_oldest_unresolved_created_timestamp_seconds{instance="a"}'
+        values: '5x661'
       - series: 'payment_unresolved_expected_max_seconds{instance="a"}'
-        values: '3000 3000'
-    alert_rule_test:
-      - eval_time: 0s
-        alertname: PaymentUnresolved
-        exp_alerts: [ ]
-      - eval_time: 5s
-        alertname: PaymentUnresolved
-        exp_alerts:
-          - exp_annotations:
-              summary: "충전 결제가 55m 1s째 확정되지 못하고 있습니다"
-              description: "대사가 토스 상태로 확정하지 못한 결제가 있습니다. 토스에서는 결제됐는데 머니가 들어가지 않았거나 환불이 안 됐을 수 있습니다. 앱 로그의 '[대사]' 토스 조회·취소 오류와 토스 결제 내역을 확인하세요."
-
-  # 정상 최대 600초: 900초까지 안 울림, 901초 울림
-  - interval: 5s
-    input_series:
-      - series: 'payment_oldest_cancel_pending_age_seconds{instance="a"}'
-        values: '900 901'
+        values: '3000x661'
+      - series: 'payment_oldest_cancel_requested_timestamp_seconds{instance="a"}'
+        values: '5x661'
       - series: 'payment_cancel_pending_expected_max_seconds{instance="a"}'
-        values: '600 600'
+        values: '600x661'
     alert_rule_test:
-      - eval_time: 0s
+      - eval_time: 905s
         alertname: PaymentCancelPending
         exp_alerts: [ ]
-      - eval_time: 5s
+      - eval_time: 3305s
+        alertname: PaymentUnresolved
+        exp_alerts: [ ]
+
+  # 4초에 생긴 결제는 3,301초, 4초에 요청한 취소는 901초에 울리고, 끝나 0이 되면 바로 풀림
+  - interval: 5s
+    input_series:
+      - series: 'payment_oldest_unresolved_created_timestamp_seconds{instance="a"}'
+        values: '4x661 0x5'
+      - series: 'payment_unresolved_expected_max_seconds{instance="a"}'
+        values: '3000x666'
+      - series: 'payment_oldest_cancel_requested_timestamp_seconds{instance="a"}'
+        values: '4x181 0x485'
+      - series: 'payment_cancel_pending_expected_max_seconds{instance="a"}'
+        values: '600x666'
+    alert_rule_test:
+      - eval_time: 905s
         alertname: PaymentCancelPending
         exp_alerts:
           - exp_annotations:
               summary: "충전 취소가 15m 1s째 끝나지 못하고 있습니다"
               description: "대사가 토스 상태로 끝내지 못한 취소 대기 결제가 있습니다. 사용자 머니가 동결된 채 묶여 있습니다. 앱 로그의 '[대사]' 토스 조회·취소 오류와 토스 결제 내역을 확인하세요."
+      - eval_time: 910s
+        alertname: PaymentCancelPending
+        exp_alerts: [ ]
+      - eval_time: 3305s
+        alertname: PaymentUnresolved
+        exp_alerts:
+          - exp_annotations:
+              summary: "충전 결제가 55m 1s째 확정되지 못하고 있습니다"
+              description: "대사가 토스 상태로 확정하지 못한 결제가 있습니다. 토스에서는 결제됐는데 머니가 들어가지 않았거나 환불이 안 됐을 수 있습니다. 앱 로그의 '[대사]' 토스 조회·취소 오류와 토스 결제 내역을 확인하세요."
+      - eval_time: 3310s
+        alertname: PaymentUnresolved
+        exp_alerts: [ ]
+
+  # 45초 뒤 앱이 꺼짐: 꺼진 동안 문턱을 넘으면 울리고, 하루 뒤에도 울리고, 25시간 넘으면 풀림
+  - interval: 5s
+    input_series:
+      - series: 'payment_oldest_unresolved_created_timestamp_seconds{instance="a"}'
+        values: '4x9 stale'
+      - series: 'payment_unresolved_expected_max_seconds{instance="a"}'
+        values: '3000x9 stale'
+      - series: 'payment_oldest_cancel_requested_timestamp_seconds{instance="a"}'
+        values: '4x9 stale'
+      - series: 'payment_cancel_pending_expected_max_seconds{instance="a"}'
+        values: '600x9 stale'
+    alert_rule_test:
+      - eval_time: 905s
+        alertname: PaymentCancelPending
+        exp_alerts:
+          - exp_annotations:
+              summary: "충전 취소가 15m 1s째 끝나지 못하고 있습니다"
+              description: "대사가 토스 상태로 끝내지 못한 취소 대기 결제가 있습니다. 사용자 머니가 동결된 채 묶여 있습니다. 앱 로그의 '[대사]' 토스 조회·취소 오류와 토스 결제 내역을 확인하세요."
+      - eval_time: 3305s
+        alertname: PaymentUnresolved
+        exp_alerts:
+          - exp_annotations:
+              summary: "충전 결제가 55m 1s째 확정되지 못하고 있습니다"
+              description: "대사가 토스 상태로 확정하지 못한 결제가 있습니다. 토스에서는 결제됐는데 머니가 들어가지 않았거나 환불이 안 됐을 수 있습니다. 앱 로그의 '[대사]' 토스 조회·취소 오류와 토스 결제 내역을 확인하세요."
+      - eval_time: 24h
+        alertname: PaymentCancelPending
+        exp_alerts:
+          - exp_annotations:
+              summary: "충전 취소가 23h 59m 56s째 끝나지 못하고 있습니다"
+              description: "대사가 토스 상태로 끝내지 못한 취소 대기 결제가 있습니다. 사용자 머니가 동결된 채 묶여 있습니다. 앱 로그의 '[대사]' 토스 조회·취소 오류와 토스 결제 내역을 확인하세요."
+      - eval_time: 24h
+        alertname: PaymentUnresolved
+        exp_alerts:
+          - exp_annotations:
+              summary: "충전 결제가 23h 59m 56s째 확정되지 못하고 있습니다"
+              description: "대사가 토스 상태로 확정하지 못한 결제가 있습니다. 토스에서는 결제됐는데 머니가 들어가지 않았거나 환불이 안 됐을 수 있습니다. 앱 로그의 '[대사]' 토스 조회·취소 오류와 토스 결제 내역을 확인하세요."
+      - eval_time: 90050s
+        alertname: PaymentCancelPending
+        exp_alerts: [ ]
+      - eval_time: 90050s
+        alertname: PaymentUnresolved
+        exp_alerts: [ ]
+
+  # 울리는 중 앱이 꺼졌다 다시 뜸(첫 조회 전이라 시각 지표 없음): 안 풀림
+  - interval: 5s
+    input_series:
+      - series: 'payment_oldest_unresolved_created_timestamp_seconds{instance="a"}'
+        values: '4x700 stale _x20'
+      - series: 'payment_unresolved_expected_max_seconds{instance="a"}'
+        values: '3000x700 stale _x10 3000x10'
+      - series: 'payment_oldest_cancel_requested_timestamp_seconds{instance="a"}'
+        values: '4x700 stale _x20'
+      - series: 'payment_cancel_pending_expected_max_seconds{instance="a"}'
+        values: '600x700 stale _x10 600x10'
+    alert_rule_test:
+      - eval_time: 3580s
+        alertname: PaymentCancelPending
+        exp_alerts:
+          - exp_annotations:
+              summary: "충전 취소가 59m 36s째 끝나지 못하고 있습니다"
+              description: "대사가 토스 상태로 끝내지 못한 취소 대기 결제가 있습니다. 사용자 머니가 동결된 채 묶여 있습니다. 앱 로그의 '[대사]' 토스 조회·취소 오류와 토스 결제 내역을 확인하세요."
+      - eval_time: 3580s
+        alertname: PaymentUnresolved
+        exp_alerts:
+          - exp_annotations:
+              summary: "충전 결제가 59m 36s째 확정되지 못하고 있습니다"
+              description: "대사가 토스 상태로 확정하지 못한 결제가 있습니다. 토스에서는 결제됐는데 머니가 들어가지 않았거나 환불이 안 됐을 수 있습니다. 앱 로그의 '[대사]' 토스 조회·취소 오류와 토스 결제 내역을 확인하세요."
+
+  # 미확정·취소 대기 없이(0) 수집이 70초 끊겼다 이어짐: 안 울림(0을 거르지 않으면 울림)
+  - interval: 5s
+    input_series:
+      - series: 'payment_oldest_unresolved_created_timestamp_seconds{instance="a"}'
+        values: '0x700 stale _x12 0x10'
+      - series: 'payment_unresolved_expected_max_seconds{instance="a"}'
+        values: '3000x700 stale _x12 3000x10'
+      - series: 'payment_oldest_cancel_requested_timestamp_seconds{instance="a"}'
+        values: '0x700 stale _x12 0x10'
+      - series: 'payment_cancel_pending_expected_max_seconds{instance="a"}'
+        values: '600x700 stale _x12 600x10'
+    alert_rule_test:
+      - eval_time: 3540s
+        alertname: PaymentCancelPending
+        exp_alerts: [ ]
+      - eval_time: 3540s
+        alertname: PaymentUnresolved
+        exp_alerts: [ ]
+      - eval_time: 3600s
+        alertname: PaymentCancelPending
+        exp_alerts: [ ]
+      - eval_time: 3600s
+        alertname: PaymentUnresolved
+        exp_alerts: [ ]
 
   # 커넥션 대기 초과가 1건 늘면 다음 평가에서 울린다(for 없음)
   - interval: 5s

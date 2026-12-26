@@ -17,12 +17,14 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
-/** 미확정·취소 대기 결제 나이 지표 (기준 5분, 주기 5분) */
-@DisplayName("미확정 결제 나이 지표 통합 테스트")
+/** 미확정 결제가 생긴 시각과 정상 최대 나이 지표 (기준 5분, 주기 5분) */
+@DisplayName("미확정 결제 시각 지표 통합 테스트")
 @TestPropertySource(properties = {
         "reconciliation.scheduler.cron=0 */5 * * * ?",
         "reconciliation.scheduler.stale-threshold-minutes=5",
@@ -30,7 +32,7 @@ import static org.awaitility.Awaitility.await;
 })
 class PaymentUnresolvedAgeIntegrationTest extends IntegrationTestSupport {
 
-    private static final String AGE_METRIC = "payment_oldest_unresolved_age_seconds";
+    private static final String CREATED_METRIC = "payment_oldest_unresolved_created_timestamp_seconds";
     private static final String EXPECTED_MAX_METRIC = "payment_unresolved_expected_max_seconds";
     private static final Long AMOUNT = 10_000L;
 
@@ -55,18 +57,19 @@ class PaymentUnresolvedAgeIntegrationTest extends IntegrationTestSupport {
     }
 
     @Test
-    @DisplayName("시나리오 1 : 미확정 결제 중 가장 오래된 주문서의 나이를 낸다")
-    void scenario1_oldestUnresolvedAge() {
+    @DisplayName("시나리오 1 : 미확정 결제 중 가장 오래된 주문서가 생긴 시각을 낸다")
+    void scenario1_oldestUnresolvedCreatedAt() {
         // given : 50분 된 PENDING, 10분 된 RECONCILING
         String old = prepareOrder();
-        setCreatedAt(old, 50);
+        LocalDateTime oldCreatedAt = setCreatedAt(old, 50);
         String reconciling = prepareOrder();
         setCreatedAt(reconciling, 10);
         jdbcTemplate.update("UPDATE payment SET status = 'RECONCILING' WHERE order_id = ?", reconciling);
 
         // when & then
         await().atMost(Duration.ofSeconds(5))
-                .untilAsserted(() -> assertThat(gauge(AGE_METRIC)).isBetween(3000.0, 3010.0));
+                .untilAsserted(() -> assertThat(gauge(CREATED_METRIC))
+                        .isEqualTo(oldCreatedAt.atZone(ZoneId.systemDefault()).toEpochSecond()));
     }
 
     @Test
@@ -79,7 +82,7 @@ class PaymentUnresolvedAgeIntegrationTest extends IntegrationTestSupport {
 
         // when & then
         await().pollDelay(Duration.ofMillis(500)).atMost(Duration.ofSeconds(5))
-                .untilAsserted(() -> assertThat(gauge(AGE_METRIC)).isZero());
+                .untilAsserted(() -> assertThat(gauge(CREATED_METRIC)).isZero());
     }
 
     @Test
@@ -100,9 +103,10 @@ class PaymentUnresolvedAgeIntegrationTest extends IntegrationTestSupport {
         return moneyService.prepareRecharge(new MoneyRechargeRequest(AMOUNT), member.getEmail()).orderId();
     }
 
-    private void setCreatedAt(String orderId, int minutesAgo) {
-        LocalDateTime past = LocalDateTime.now().minusMinutes(minutesAgo);
+    private LocalDateTime setCreatedAt(String orderId, int minutesAgo) {
+        LocalDateTime past = LocalDateTime.now().minusMinutes(minutesAgo).truncatedTo(ChronoUnit.SECONDS);
         jdbcTemplate.update("UPDATE payment SET created_at = ?, updated_at = ? WHERE order_id = ?", past, past, orderId);
+        return past;
     }
 
     private double gauge(String name) {
