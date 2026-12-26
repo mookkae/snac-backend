@@ -28,6 +28,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 
@@ -38,8 +39,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.doThrow;
 
-/** 취소 대기 결제 나이 지표 (기준 0분) */
-@DisplayName("취소 대기 결제 나이 지표 통합 테스트")
+/** 취소 대기 결제의 취소 요청 시각 지표 (기준 0분) */
+@DisplayName("취소 대기 결제 시각 지표 통합 테스트")
 @TestPropertySource(properties = {
         "reconciliation.scheduler.cron=-",
         "reconciliation.scheduler.stale-threshold-minutes=0",
@@ -47,7 +48,7 @@ import static org.mockito.Mockito.doThrow;
 })
 class PaymentCancelWaitAgeIntegrationTest extends IntegrationTestSupport {
 
-    private static final String AGE_METRIC = "payment_oldest_cancel_pending_age_seconds";
+    private static final String REQUESTED_METRIC = "payment_oldest_cancel_requested_timestamp_seconds";
     private static final Long AMOUNT = 10_000L;
 
     @Autowired
@@ -77,8 +78,8 @@ class PaymentCancelWaitAgeIntegrationTest extends IntegrationTestSupport {
 
     @ParameterizedTest(name = "끝내지 못하는 이유 : {0}")
     @EnumSource(Stuck.class)
-    @DisplayName("대사가 끝내지 못한 취소 대기 결제의 나이는 결제 시각이 아니라 취소를 요청한 때부터 잰다")
-    void cancelWaitAgeCountsFromCancelRequest(Stuck stuck) throws Exception {
+    @DisplayName("대사가 끝내지 못한 취소 대기 결제는 결제 시각이 아니라 취소를 요청한 시각을 낸다")
+    void exposesCancelRequestedAt(Stuck stuck) {
         // given : 50분 전 충전
         Payment payment = saveChargedPayment();
         jdbcTemplate.update("UPDATE payment SET created_at = ? WHERE payment_id = ?",
@@ -86,9 +87,10 @@ class PaymentCancelWaitAgeIntegrationTest extends IntegrationTestSupport {
         stuck.arrange(paymentGatewayPort, walletService, payment);
 
         // given : 토스 취소 결과 모름
+        long before = Instant.now().getEpochSecond();
         assertThat(paymentService.cancelPayment(payment.getPaymentKey(), "고객 요청", member.getEmail()).processing())
                 .isTrue();
-        Thread.sleep(2_000);
+        long after = Instant.now().getEpochSecond();
 
         // when : 대사 세 번
         for (int i = 0; i < 3; i++) {
@@ -101,9 +103,29 @@ class PaymentCancelWaitAgeIntegrationTest extends IntegrationTestSupport {
         Wallet wallet = walletRepository.findByMemberId(member.getId()).orElseThrow();
         assertThat(wallet.getMoneyBalance()).isZero();
         assertThat(wallet.getMoneyOwned() - wallet.getMoneyBalance()).isEqualTo(AMOUNT);
-        // then : 나이는 취소 요청부터
+        // then : 방금 요청한 시각
         await().atMost(Duration.ofSeconds(5))
-                .untilAsserted(() -> assertThat(gauge()).isBetween(2.0, 60.0));
+                .untilAsserted(() -> assertThat(gauge()).isBetween((double) before, (double) after));
+    }
+
+    // 머니 1만이 있는 결제
+    private Payment saveChargedPayment() {
+        String orderId = "snac_order_" + System.nanoTime();
+        Payment saved = paymentRepository.save(PaymentFixture.builder()
+                .member(member).orderId(orderId).amount(AMOUNT)
+                .status(PaymentStatus.SUCCESS).method(PaymentMethod.CARD)
+                .paymentKey("pk_" + orderId).paidAt(OffsetDateTime.now())
+                .build());
+        Wallet wallet = walletRepository.findByMemberId(member.getId()).orElseThrow();
+        wallet.depositMoney(AMOUNT);
+        walletRepository.save(wallet);
+        return saved;
+    }
+
+    private double gauge() {
+        Gauge gauge = meterRegistry.find(REQUESTED_METRIC).gauge();
+        assertThat(gauge).as(REQUESTED_METRIC + " 지표").isNotNull();
+        return gauge.value();
     }
 
     enum Stuck {
@@ -156,25 +178,5 @@ class PaymentCancelWaitAgeIntegrationTest extends IntegrationTestSupport {
             given(port.inquirePayment(payment.getPaymentKey()))
                     .willReturn(TossResponseFixture.createInquiryResult(payment.getPaymentKey(), payment.getOrderId(), status));
         }
-    }
-
-    // 머니 1만이 있는 결제
-    private Payment saveChargedPayment() {
-        String orderId = "snac_order_" + System.nanoTime();
-        Payment saved = paymentRepository.save(PaymentFixture.builder()
-                .member(member).orderId(orderId).amount(AMOUNT)
-                .status(PaymentStatus.SUCCESS).method(PaymentMethod.CARD)
-                .paymentKey("pk_" + orderId).paidAt(OffsetDateTime.now())
-                .build());
-        Wallet wallet = walletRepository.findByMemberId(member.getId()).orElseThrow();
-        wallet.depositMoney(AMOUNT);
-        walletRepository.save(wallet);
-        return saved;
-    }
-
-    private double gauge() {
-        Gauge gauge = meterRegistry.find(AGE_METRIC).gauge();
-        assertThat(gauge).as(AGE_METRIC + " 지표").isNotNull();
-        return gauge.value();
     }
 }
