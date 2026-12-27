@@ -19,7 +19,7 @@ public enum TossErrorCode {
     INVALID_AMOUNT("INVALID_AMOUNT", false),
     BELOW_MINIMUM_AMOUNT("BELOW_MINIMUM_AMOUNT", false),
 
-    // 인증/설정 에러 시스템 설정 문제
+    // 인증·설정 문제
     INVALID_API_KEY("INVALID_API_KEY", false),
     UNAUTHORIZED_KEY("UNAUTHORIZED_KEY", false),
     INVALID_AUTHORIZATION("INVALID_AUTHORIZATION", false),
@@ -27,7 +27,7 @@ public enum TossErrorCode {
     NOT_FOUND_PAYMENT("NOT_FOUND_PAYMENT", false),
     NOT_FOUND_PAYMENT_SESSION("NOT_FOUND_PAYMENT_SESSION", false),
 
-    // 5xx 서버 에러  일시적 장애 재시도
+    // 5xx 일시 장애
     PROVIDER_ERROR("PROVIDER_ERROR", true),
     FAILED_INTERNAL_SYSTEM_PROCESSING("FAILED_INTERNAL_SYSTEM_PROCESSING", true),
     UNKNOWN_PAYMENT_ERROR("UNKNOWN_PAYMENT_ERROR", true),
@@ -47,7 +47,9 @@ public enum TossErrorCode {
     REFUND_REJECTED("REFUND_REJECTED", false),
     FAILED_CLOSED_ACCOUNT_REFUND("FAILED_CLOSED_ACCOUNT_REFUND", false),
 
-    // 목록에 없는 코드는 재시도. 409 IDEMPOTENT_REQUEST_PROCESSING도 여기에 기댐
+    // 거절이 아니라 처리 중이라 같은 키로 다시 물으면 첫 결과
+    IDEMPOTENT_REQUEST_PROCESSING("IDEMPOTENT_REQUEST_PROCESSING", true),
+
     UNKNOWN("UNKNOWN_ERROR", true);
 
     private final String code;

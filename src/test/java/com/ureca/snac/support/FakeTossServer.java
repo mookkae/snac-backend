@@ -66,6 +66,7 @@ public class FakeTossServer {
     }
 
     private static final String FAILED = "{\"code\":\"FAILED_INTERNAL_SYSTEM_PROCESSING\",\"message\":\"내부 시스템 처리 작업이 실패했습니다.\"}";
+    private static final String PROCESSING = "{\"code\":\"IDEMPOTENT_REQUEST_PROCESSING\",\"message\":\"이전 멱등 요청이 처리중입니다.\"}";
 
     private final HttpServer server;
     private final Map<String, String> statusByOrder = new ConcurrentHashMap<>();
@@ -80,6 +81,7 @@ public class FakeTossServer {
     private final Set<String> processingAnswered = ConcurrentHashMap.newKeySet();
     private volatile String cancelRejectCode;
     private volatile Duration confirmHang = Duration.ZERO;
+    private volatile boolean processingOnResend;
 
     public FakeTossServer() {
         try {
@@ -109,6 +111,7 @@ public class FakeTossServer {
         processingAnswered.clear();
         cancelRejectCode = null;
         confirmHang = Duration.ZERO;
+        processingOnResend = false;
     }
 
     /**
@@ -130,6 +133,13 @@ public class FakeTossServer {
      */
     public void dropFirstResponse(String kind) {
         dropFirstResponse.add(kind);
+    }
+
+    /**
+     * 다시 온 같은 키 하나에는 첫 요청이 아직 처리 중이라 409, 그다음부터 첫 응답
+     */
+    public void answerProcessingOnResend() {
+        processingOnResend = true;
     }
 
     /**
@@ -177,6 +187,11 @@ public class FakeTossServer {
         int code;
         String response;
         if (key != null && storedCode.containsKey(key)) {
+            if (processingOnResend) {
+                processingOnResend = false;
+                reply(exchange, 409, PROCESSING);
+                return;
+            }
             code = storedCode.get(key);
             response = storedBody.get(key);
         } else if (path.equals("/v1/payments/confirm")) {
@@ -203,7 +218,7 @@ public class FakeTossServer {
                 code = 400;
                 response = "{\"code\":\"NOT_REGISTERED_BUSINESS\",\"message\":\"등록되지 않은 사업자 번호입니다.\"}";
             } else if (confirm == Confirm.PROCESSING_THEN_APPROVE && processingAnswered.add(orderId)) {
-                reply(exchange, 409, "{\"code\":\"IDEMPOTENT_REQUEST_PROCESSING\",\"message\":\"이전 멱등 요청이 처리중입니다.\"}");
+                reply(exchange, 409, PROCESSING);
                 return;
             } else if (confirm == Confirm.FAIL) {
                 code = 500;
