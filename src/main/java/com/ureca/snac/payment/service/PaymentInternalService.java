@@ -20,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /** 결제 취소·대사·보상의 DB 상태 변경과 트랜잭션 경계 */
 @Slf4j
@@ -55,7 +56,6 @@ public class PaymentInternalService {
         finalizeCancellation(paymentId, cancelResponse.reason());
     }
 
-    /** CANCELED + 동결 소각 + 자산 기록. 이미 CANCELED면 건너뜀 */
     private void finalizeCancellation(Long paymentId, String reason) {
         Payment payment = paymentRepository.findByIdForUpdate(paymentId)
                 .orElseThrow(PaymentNotFoundException::new);
@@ -76,7 +76,6 @@ public class PaymentInternalService {
         log.info("[취소 완결] 자산 변동 기록 완료. paymentId: {}", paymentId);
     }
 
-    /** 대사의 취소 완결 */
     @Transactional
     public void completeCancellationForReconciliation(Long paymentId, String cancelReason) {
         finalizeCancellation(paymentId, cancelReason);
@@ -99,10 +98,10 @@ public class PaymentInternalService {
         return paymentRepository.findById(paymentId).orElseThrow(PaymentNotFoundException::new).getStatus();
     }
 
-    /** 건너뛴 결제를 대사 줄 맨 뒤로 */
+    /** 못 끝낸 결제를 대사 줄 맨 뒤로 */
     @Transactional
-    public void deferReconciliation(Long paymentId, PaymentStatus status) {
-        paymentRepository.touchUpdatedAtIfStatus(paymentId, status, LocalDateTime.now(clock));
+    public void deferReconciliation(Long paymentId, List<PaymentStatus> unfinished) {
+        paymentRepository.touchUpdatedAtIfStatusIn(paymentId, unfinished, LocalDateTime.now(clock));
     }
 
     /** 대사의 충전 로컬 취소, false면 이미 처리됨 */
@@ -154,7 +153,6 @@ public class PaymentInternalService {
         return true;
     }
 
-    /** 대사의 취소 거절 복구 */
     @Transactional
     public void handleCancellationRejectedByReconciliation(Long paymentId) {
         Payment payment = paymentRepository.findByIdForUpdate(paymentId)
