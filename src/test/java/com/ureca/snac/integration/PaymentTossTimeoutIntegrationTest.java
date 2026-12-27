@@ -77,6 +77,25 @@ class PaymentTossTimeoutIntegrationTest extends TossHttpIntegrationTestSupport {
         assertThat(frozen()).isZero();
     }
 
+    // 포기하면 토스는 취소했는데 머니가 동결된 채 남음
+    @Test
+    @DisplayName("사용자 취소 : 응답이 끊겨 다시 물었을 때 토스가 처리 중이면, 한 번 더 물어 취소를 끝낸다")
+    void cancelStillProcessingIsAskedAgain() {
+        // given
+        Payment payment = chargedPayment();
+        TOSS.dropFirstResponse("cancel");
+        TOSS.answerProcessingOnResend();
+
+        // when
+        boolean processing = paymentService.cancelPayment(payment.getPaymentKey(), "고객 요청", member.getEmail()).processing();
+
+        // then
+        assertThat(processing).isFalse();
+        assertThat(status(payment.getOrderId())).isEqualTo(PaymentStatus.CANCELED);
+        assertThat(TOSS.executedCancels()).isEqualTo(1);
+        assertThat(frozen()).isZero();
+    }
+
     @Test
     @DisplayName("자동 환불 : 토스는 환불했는데 응답이 끊기면, 같은 요청을 다시 보내 환불을 끝낸다")
     void refundResponseLostIsCompleted() {
@@ -103,7 +122,6 @@ class PaymentTossTimeoutIntegrationTest extends TossHttpIntegrationTestSupport {
         moneyService.processRechargeSuccess(paymentKeyOf(orderId), orderId, AMOUNT, member.getEmail());
     }
 
-    // 1만 원이 충전된 결제
     private Payment chargedPayment() {
         String orderId = "snac_order_" + System.nanoTime();
         Payment payment = paymentRepository.save(PaymentFixture.builder()
