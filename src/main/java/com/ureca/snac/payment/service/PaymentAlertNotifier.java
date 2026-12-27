@@ -44,7 +44,6 @@ public class PaymentAlertNotifier {
         slackNotifier.sendAsync(message);
     }
 
-    // Toss 취소 성공 후 DB 보상 처리마저 실패한 Critical, 잔액 불일치 발생 가능
     public void alertCompensationFailure(CompensationFailureEvent event) {
         List<SlackField> fields = List.of(
                 SlackField.of("Payment ID", String.valueOf(event.paymentId())),
@@ -99,7 +98,7 @@ public class PaymentAlertNotifier {
         slackNotifier.sendAsync(message);
     }
 
-    // Toss NOT_CANCELABLE_PAYMENT 확정 시 운영자 알림, frozen 해제 + Payment SUCCESS 복구 완료 후 호출
+    // 문구가 복구 완료라 동결을 푼 뒤에만 호출
     public void alertCancellationRejectedByGateway(Long paymentId, String orderId, Long amount,
                                                 String paymentKey, String source) {
         List<SlackField> fields = List.of(
@@ -111,9 +110,9 @@ public class PaymentAlertNotifier {
                 SlackField.longField("처리 결과", "frozen 해제 + Payment SUCCESS 복구 완료"),
                 SlackField.longField("조치",
                         """
-                                1. Toss 관리자 콘솔에서 NOT_CANCELABLE 사유 확인
+                                1. 앱 로그 '[외부 API 에러]'에서 토스의 거절 이유 확인
                                 2. 사용자에게 취소 불가 안내 필요
-                                3. 필요 시 수동 환불 절차 검토
+                                3. 토스 콘솔에서 대신 취소할 때는 먼저 손님 머니를 같은 금액만큼 빼고, 취소된 뒤 Payment를 CANCELED로 바꿀 것. 앱은 콘솔 취소를 모르므로, 그대로 두면 환불과 머니가 함께 남거나 나중에 머니가 또 빠질 수 있음
                                 """)
         );
         SlackAttachment attachment = SlackAttachment.warning(fields);
@@ -121,6 +120,27 @@ public class PaymentAlertNotifier {
 
         log.warn("[취소 거절] Toss NOT_CANCELABLE. frozen 복구 완료. paymentId: {}, source: {}",
                 paymentId, source);
+        slackNotifier.sendAsync(message);
+    }
+
+    public void alertReconciliationRefundRejected(Long paymentId, String orderId, Long amount, String paymentKey) {
+        List<SlackField> fields = List.of(
+                SlackField.of("Payment ID", String.valueOf(paymentId)),
+                SlackField.of("Payment Key", paymentKey),
+                SlackField.of("Order ID", orderId),
+                SlackField.of("Amount", amount + "원"),
+                SlackField.longField("상태", "손님은 결제했지만 머니도 환불도 못 받음(토스 DONE, Payment RECONCILING). 대사가 환불을 계속 다시 시도하고, 거절되는 동안 이 알림이 반복됨"),
+                SlackField.longField("조치",
+                        """
+                                1. 앱 로그 '[외부 API 에러]'에서 토스의 거절 이유 확인
+                                2. 토스 콘솔에서 취소되면 DB는 고치지 말 것. 대사가 맞춤
+                                3. 토스 밖에서 돌려줄 때는 먼저 Payment를 CANCELED로 바꿀 것. 그대로 두면 거절이 풀렸을 때 대사가 또 환불함
+                                """)
+        );
+        SlackAttachment attachment = SlackAttachment.danger(fields);
+        SlackMessage message = SlackMessage.of("CRITICAL: 충전 환불을 토스가 거절", attachment);
+
+        log.error("[CRITICAL] 대사 충전 환불 거절! paymentId: {}, orderId: {}", paymentId, orderId);
         slackNotifier.sendAsync(message);
     }
 

@@ -127,10 +127,10 @@ public class PaymentReconciliationOrchestrator {
             // 아래 로컬 취소로 진행
             log.info("[대사] 토스에서 이미 취소된 결제. 로컬 취소 진행. paymentKey: {}", paymentKey);
         } catch (GatewayNotCancelableException e) {
-            // 충전은 동결이 없어 지갑은 그대로, 사람이 처리
-            log.error("[대사] PENDING 결제 Toss 취소 거절. 수동 복구 필요. paymentId: {}", payment.getId());
-            paymentAlertNotifier.alertCancellationRejectedByGateway(
-                    payment.getId(), payment.getOrderId(), payment.getAmount(), paymentKey, "대사-PENDING");
+            // 충전은 동결이 없어 되돌릴 것이 없음
+            log.error("[대사] RECONCILING 토스 취소 거절. paymentId: {}", payment.getId());
+            paymentAlertNotifier.alertReconciliationRefundRejected(
+                    payment.getId(), payment.getOrderId(), payment.getAmount(), paymentKey);
             return;
         } catch (ExternalApiException e) {
             log.error("[대사] 토스 취소 API 분류 불가 오류. paymentKey: {}, error: {}",
