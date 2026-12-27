@@ -4,6 +4,7 @@ import com.ureca.snac.member.entity.Member;
 import com.ureca.snac.payment.entity.Payment;
 import com.ureca.snac.payment.entity.PaymentStatus;
 import com.ureca.snac.payment.repository.PaymentRepository;
+import com.ureca.snac.payment.service.PaymentInternalService;
 import com.ureca.snac.support.fixture.MemberFixture;
 import com.ureca.snac.support.fixture.PaymentFixture;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,6 +35,9 @@ class PaymentReconciliationSchedulerTest {
     @Mock
     private PaymentReconciliationOrchestrator orchestrator;
 
+    @Mock
+    private PaymentInternalService paymentInternalService;
+
     private final Member member = MemberFixture.createMember(1L);
 
     @BeforeEach
@@ -41,6 +45,7 @@ class PaymentReconciliationSchedulerTest {
         scheduler = new PaymentReconciliationScheduler(
                 paymentRepository,
                 orchestrator,
+                paymentInternalService,
                 10,  // staleThresholdMinutes
                 50,  // batchSize
                 Clock.systemDefaultZone()

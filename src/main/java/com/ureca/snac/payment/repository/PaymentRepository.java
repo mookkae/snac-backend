@@ -16,20 +16,16 @@ import java.util.Optional;
 
 
 public interface PaymentRepository extends JpaRepository<Payment, Long> {
-    /** 주문번호로 조회 */
     @Query("select p from Payment p join fetch p.member where p.orderId = :orderId")
     Optional<Payment> findByOrderId(@Param("orderId") String orderId);
 
-    /** 결제 키로 조회 */
     @Query("select p from Payment p JOIN fetch p.member where p.paymentKey = :paymentKey")
     Optional<Payment> findByPaymentKeyWithMember(@Param("paymentKey") String paymentKey);
 
-    /** 주문번호로 잠가 조회 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Payment p join fetch p.member where p.orderId = :orderId")
     Optional<Payment> findByOrderIdWithMemberForUpdate(@Param("orderId") String orderId);
 
-    /** ID로 잠가 조회 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Payment p join fetch p.member where p.id = :id")
     Optional<Payment> findByIdForUpdate(@Param("id") Long id);
@@ -66,9 +62,9 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     @Query("update Payment p set p.updatedAt = :now where p.id = :id")
     int touchUpdatedAt(@Param("id") Long id, @Param("now") LocalDateTime now);
 
-    /** 건너뛴 결제를 대사 줄 맨 뒤로, 상태가 바뀌었으면 그대로 */
+    /** 못 끝낸 결제를 대사 줄 맨 뒤로, 끝났으면 그대로 */
     @Modifying
-    @Query("update Payment p set p.updatedAt = :now where p.id = :id and p.status = :status")
-    int touchUpdatedAtIfStatus(@Param("id") Long id, @Param("status") PaymentStatus status,
-                               @Param("now") LocalDateTime now);
+    @Query("update Payment p set p.updatedAt = :now where p.id = :id and p.status in :statuses")
+    int touchUpdatedAtIfStatusIn(@Param("id") Long id, @Param("statuses") List<PaymentStatus> statuses,
+                                 @Param("now") LocalDateTime now);
 }
