@@ -1,6 +1,7 @@
 package com.ureca.snac.payment.service;
 
 import com.ureca.snac.common.notification.SlackNotifier;
+import com.ureca.snac.common.notification.dto.SlackField;
 import com.ureca.snac.common.notification.dto.SlackMessage;
 import com.ureca.snac.member.entity.Member;
 import com.ureca.snac.payment.entity.Payment;
@@ -22,11 +23,6 @@ import java.time.OffsetDateTime;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verify;
 
-/**
- * PaymentAlertNotifier 단위 테스트
- * alertAutoCancelFailure : Auto-Cancel 실패 시 Slack 알림 발송
- * alertCompensationFailure : 보상 처리 실패 시 Slack 알림 발송
- */
 @ExtendWith(MockitoExtension.class)
 @DisplayName("PaymentAlertNotifier 단위 테스트")
 class PaymentAlertNotifierTest {
@@ -101,29 +97,6 @@ class PaymentAlertNotifierTest {
             SlackMessage capturedMessage = messageCaptor.getValue();
             assertThat(capturedMessage.text()).contains("CRITICAL");
             assertThat(capturedMessage.text()).contains("보상");
-        }
-
-        @Test
-        @DisplayName("정상 : 필수 정보 포함 확인")
-        void alertCompensationFailure_ShouldIncludeRequiredInfo() {
-            // given
-            CompensationFailureEvent event = new CompensationFailureEvent(
-                    1L,
-                    100L,
-                    25000L,
-                    "order_compensation_test",
-                    "pk_compensation_test",
-                    "테스트 취소 사유",
-                    OffsetDateTime.now(),
-                    "Unique Original Error",
-                    "Unique Compensation Error"
-            );
-
-            // when
-            paymentAlertNotifier.alertCompensationFailure(event);
-
-            // then
-            verify(slackNotifier).sendAsync(org.mockito.ArgumentMatchers.any(SlackMessage.class));
         }
     }
 
@@ -213,6 +186,10 @@ class PaymentAlertNotifierTest {
 
             SlackMessage capturedMessage = messageCaptor.getValue();
             assertThat(capturedMessage.text()).contains("취소 거절");
+            // then : 콘솔 취소를 앱이 모르므로 머니와 결제 기록을 손으로 맞추라고 알려야 한다
+            assertThat(capturedMessage.attachments().get(0).fields())
+                    .extracting(SlackField::value)
+                    .anyMatch(value -> value.contains("먼저 손님 머니를 같은 금액만큼 빼고, 취소된 뒤 Payment를 CANCELED로 바꿀 것"));
         }
     }
 }

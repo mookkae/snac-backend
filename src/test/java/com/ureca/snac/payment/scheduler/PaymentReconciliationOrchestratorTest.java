@@ -1,6 +1,9 @@
 package com.ureca.snac.payment.scheduler;
 
 import com.ureca.snac.common.exception.ExternalApiException;
+import com.ureca.snac.common.notification.SlackNotifier;
+import com.ureca.snac.common.notification.dto.SlackField;
+import com.ureca.snac.common.notification.dto.SlackMessage;
 import com.ureca.snac.member.entity.Member;
 import com.ureca.snac.payment.entity.Payment;
 import com.ureca.snac.payment.entity.PaymentStatus;
@@ -24,10 +27,12 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import static com.ureca.snac.common.BaseCode.PAYMENT_GATEWAY_API_ERROR;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.*;
@@ -157,8 +162,12 @@ class PaymentReconciliationOrchestratorTest {
         }
 
         @Test
-        @DisplayName("토스 DONE -> Toss 취소 GatewayNotCancelableException -> 수동 복구 알림, 로컬 취소 없음")
-        void shouldAlertAndSkipLocalCancelWhenTossNotCancelable() {
+        @DisplayName("대사 환불이 거절되면 운영자는 돈이 묶여 있다는 CRITICAL 알림을 받는다")
+        void alertsUnrefundedRechargeWhenTossRejectsRefund() {
+            // given
+            SlackNotifier slackNotifier = mock(SlackNotifier.class);
+            orchestrator = new PaymentReconciliationOrchestrator(
+                    paymentGatewayPort, paymentInternalService, new PaymentAlertNotifier(slackNotifier), clock);
             Payment payment = createPending(8L, "order_8");
             given(paymentGatewayPort.inquirePayment("pk_8"))
                     .willReturn(tossResponse("pk_8", "order_8", "DONE"));
@@ -166,11 +175,20 @@ class PaymentReconciliationOrchestratorTest {
             doThrow(new GatewayNotCancelableException())
                     .when(paymentGatewayPort).cancelPaymentAttempt(eq("pk_8"), anyString(), anyString());
 
+            // when
             orchestrator.reconcile(payment);
 
-            verify(paymentAlertNotifier).alertCancellationRejectedByGateway(
-                    eq(8L), eq("order_8"), eq(payment.getAmount()), eq("pk_8"), eq("대사-PENDING"));
+            // then
             verify(paymentInternalService, never()).cancelPendingPayment(anyLong(), anyString());
+            ArgumentCaptor<SlackMessage> message = ArgumentCaptor.forClass(SlackMessage.class);
+            verify(slackNotifier).sendAsync(message.capture());
+            assertThat(message.getValue().text()).startsWith("CRITICAL");
+            assertThat(message.getValue().attachments().get(0).fields())
+                    .extracting(SlackField::value)
+                    .contains("8", "pk_8", "order_8")
+                    .noneMatch(value -> value.contains("복구 완료"))
+                    .anyMatch(value -> value.contains("RECONCILING"))
+                    .anyMatch(value -> value.contains("먼저 Payment를 CANCELED로"));
         }
 
         @Test
